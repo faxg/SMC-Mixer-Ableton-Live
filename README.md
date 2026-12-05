@@ -28,7 +28,7 @@ Live's built-in **MackieControl** script works with the SMC-Mixer, but it was wr
 4. **Settings → Link, Tempo & MIDI:**
    - Control Surface: **SMC_Mixer_Ring**, Input **SMC-Mixer**, Output **SMC-Mixer**.
    - MIDI Ports → In: SMC-Mixer: **Track off**, **Remote on**. Out: SMC-Mixer: **Remote on** (button LEDs).
-5. Live's status bar shows `SMC-Mixer Ring v12: ready`, and a coloured box appears in Session view.
+5. Live's status bar shows `SMC-Mixer Ring v13: ready`, and a coloured box appears in Session view.
 
 ## Layout
 

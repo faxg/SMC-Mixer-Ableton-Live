@@ -1,4 +1,4 @@
-# SMC-Mixer Ring  v12  (Live 12.4)
+# SMC-Mixer Ring  v13  (Live 12.4)
 # Control-surface script for the M-VAVE SMC-Mixer in DAW (Mackie) mode.
 #
 # SMC-Mixer messages (standard Mackie Control, MIDI ch 1):
@@ -72,6 +72,7 @@ class SMCMixerRing(ControlSurface):
         self._led_cache = {}
         self._selection_source = None   # 'arrow' / 'button' / None (= mouse or other)
         self._held = {}                  # repeatable note -> ticks held
+        self._scene_from_smc = False
         self._fader_hw = [None] * NUM_TRACKS          # last hardware position 0..1
         self._gestures = {}                            # strip -> (parameter, idle ticks)
         with self.component_guard():
@@ -83,8 +84,8 @@ class SMCMixerRing(ControlSurface):
         self.song().view.add_selected_scene_listener(self._on_selected_scene)
         self.schedule_message(2, self._auto_arm)
         self.schedule_message(2, self._follow_scene)
-        self.show_message('SMC-Mixer Ring v12: ready')
-        self.log_message('SMC-Mixer Ring v12: loaded')
+        self.show_message('SMC-Mixer Ring v13: ready')
+        self.log_message('SMC-Mixer Ring v13: loaded')
 
     # ------------------------------------------------------------ controls
     def _create_controls(self):
@@ -103,7 +104,8 @@ class SMCMixerRing(ControlSurface):
         self._session.name = 'SMC_Session'
         self._mixer = MixerComponent(NUM_TRACKS)
         self._mixer.name = 'SMC_Mixer'
-        self._session.set_mixer(self._mixer)
+        # mixer is NOT linked to the session: a scene (row) change must not
+        # reassign channel strips or rebuild the MIDI map; see _set_offsets
         self.set_highlighting_session_component(self._session)
 
     def _setup_device(self):
@@ -312,18 +314,25 @@ class SMCMixerRing(ControlSurface):
         current = self.song().view.selected_scene
         index = scenes.index(current) if current in scenes else 0
         index = max(0, min(index + delta, len(scenes) - 1))
+        if scenes[index] == current:
+            return
+        self._scene_from_smc = True
         self.song().view.selected_scene = scenes[index]
+        self._set_offsets(self._session.track_offset(), index)   # box moves now, not 100 ms later
         name = scenes[index].name or 'Scene %d' % (index + 1)
         self.show_message('SMC: %s' % name)
 
     def _on_selected_scene(self):
-        self.schedule_message(1, self._follow_scene)
+        if self._scene_from_smc:          # already handled in _step_scene
+            self._scene_from_smc = False
+            return
+        self.schedule_message(1, self._follow_scene)   # mouse click on a scene
 
     def _follow_scene(self):
         scenes = list(self.song().scenes)
         current = self.song().view.selected_scene
         if current in scenes:
-            self._session.set_offsets(self._session.track_offset(), scenes.index(current))
+            self._set_offsets(self._session.track_offset(), scenes.index(current))
 
     def _step_selection(self, delta):
         tracks = self._visible_tracks()
@@ -422,10 +431,17 @@ class SMCMixerRing(ControlSurface):
     def _visible_tracks(self):
         return list(self.song().visible_tracks)
 
+    def _set_offsets(self, track_offset, scene_offset):
+        track_changed = track_offset != self._session.track_offset()
+        if track_changed or scene_offset != self._session.scene_offset():
+            self._session.set_offsets(track_offset, scene_offset)
+        if track_changed:
+            self._mixer.set_track_offset(track_offset)   # only when columns move
+
     def _set_track_offset(self, offset):
         count = len(self._visible_tracks())
         offset = max(0, min(offset, max(0, count - 1)))
-        self._session.set_offsets(offset, self._session.scene_offset())
+        self._set_offsets(offset, self._session.scene_offset())
 
     def _on_selected_track(self):
         self.schedule_message(1, self._after_selection)
@@ -473,8 +489,11 @@ class SMCMixerRing(ControlSurface):
     def _refresh_leds(self):
         song = self.song()
         selected = song.view.selected_track
+        tracks = self._visible_tracks()                 # built once per refresh
+        offset = self._session.track_offset()
         for i in range(NUM_TRACKS):
-            track = self._track_at(i)
+            pos = offset + i
+            track = tracks[pos] if pos < len(tracks) else None
             self._led(REC + i, self._is_armed(track))
             self._led(SOLO + i, bool(track and track.solo))
             self._led(MUTE + i, bool(track and track.mute))

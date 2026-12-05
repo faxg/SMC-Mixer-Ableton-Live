@@ -1,5 +1,10 @@
 # Changelog
 
+## v13 (2026-12-05)
+- Session view scene stepping is smoother: the box moves in the same step as the selection (no ~100 ms two-stage redraw).
+- The mixer is no longer linked to the session box, so a row change no longer reassigns channel strips or rebuilds the MIDI map. Columns still update the mixer.
+- LED refresh builds the track list once per tick instead of once per strip.
+
 ## v12 (2026-12-05)
 - Back to exclusive, Push-style auto-arm (the arm follows the selection); the non-exclusive v11 variant felt odd in practice.
 - Kept from v11: R toggles arm, including switching the auto-arm off on the selected track; « » jump between groups.
