@@ -1,4 +1,4 @@
-# SMC-Mixer Ring  v11  (Live 12.4)
+# SMC-Mixer Ring  v12  (Live 12.4)
 # Control-surface script for the M-VAVE SMC-Mixer in DAW (Mackie) mode.
 #
 # SMC-Mixer messages (standard Mackie Control, MIDI ch 1):
@@ -19,7 +19,7 @@
 #                  DEVICE selected device, parameters 1-8 (racks: macros 1-8)
 #                  PAN    pan of the 8 tracks in the box
 #   Knob push    TRACK: K1-6 send off, K7 pan centre · PAN: pan centre
-#   R S M []     arm (toggle) / solo / mute (lit = muted) / select (+ auto-arm)
+#   R S M []     arm toggle / solo / mute (lit = muted) / select (+ exclusive auto-arm)
 #   Session view:      Up Down = previous / next scene (box follows the row)
 #                      Left Right = previous / next track
 #   Arrangement view:  Up Down = previous / next track
@@ -30,9 +30,9 @@
 #   Stop         stop; when already stopped: back to start
 #   Play         play                       Rec   Arrangement record on/off
 #
-# AUTO_ARM: the MIDI track you select (SMC or mouse) gets armed once the
-# selection settles (~300 ms); other armed tracks stay armed (non-exclusive).
-# R toggles arm freely, so you can un-arm the selected track.
+# AUTO_ARM: selecting a MIDI track (SMC or mouse) arms it exclusively, the way
+# Push does ("armed by selection": the arm moves with the selection). Tracks you
+# armed yourself with R stay armed. R on the auto-armed track turns it off.
 
 import Live
 from _Framework.ControlSurface import ControlSurface
@@ -51,7 +51,6 @@ PICKUP_WINDOW = 0.02        # fader counts as "caught" within 2 %
 GESTURE_IDLE_TICKS = 4      # ~400 ms without movement ends an automation touch
 REPEAT_DELAY_TICKS = 4      # hold ~400 ms before auto-repeat starts (1 tick = ~100 ms)
 REPEAT_FAST_TICKS = 15      # after ~1.5 s: 2 steps per tick
-ARM_SETTLE_TICKS = 3        # auto-arm the track you stop on after ~300 ms
 
 CH = 0
 REC, SOLO, MUTE, SELECT, KNOB_PUSH = 0, 8, 16, 24, 32
@@ -73,7 +72,6 @@ class SMCMixerRing(ControlSurface):
         self._led_cache = {}
         self._selection_source = None   # 'arrow' / 'button' / None (= mouse or other)
         self._held = {}                  # repeatable note -> ticks held
-        self._arm_countdown = None       # ticks until the selected track gets armed
         self._fader_hw = [None] * NUM_TRACKS          # last hardware position 0..1
         self._gestures = {}                            # strip -> (parameter, idle ticks)
         with self.component_guard():
@@ -83,10 +81,10 @@ class SMCMixerRing(ControlSurface):
             self._apply_knob_mode(announce=False)
         self.song().view.add_selected_track_listener(self._on_selected_track)
         self.song().view.add_selected_scene_listener(self._on_selected_scene)
-        self.schedule_message(2, self._clear_implicit_arms)
+        self.schedule_message(2, self._auto_arm)
         self.schedule_message(2, self._follow_scene)
-        self.show_message('SMC-Mixer Ring v11: ready')
-        self.log_message('SMC-Mixer Ring v11: loaded')
+        self.show_message('SMC-Mixer Ring v12: ready')
+        self.log_message('SMC-Mixer Ring v12: loaded')
 
     # ------------------------------------------------------------ controls
     def _create_controls(self):
@@ -342,10 +340,12 @@ class SMCMixerRing(ControlSurface):
         self.show_message('SMC: %s' % tracks[index].name)
 
     def _toggle_arm(self, track):
-        if track.can_be_armed:
-            if track == self.song().view.selected_track:
-                self._arm_countdown = None   # a manual choice wins over auto-arm
-            track.arm = not track.arm     # plain toggle, other tracks untouched
+        if not track.can_be_armed:
+            return
+        if getattr(track, 'implicit_arm', False) and not track.arm:
+            track.implicit_arm = False    # switch the auto-arm off
+            return
+        track.arm = not track.arm         # explicit arm toggle, others untouched
 
     def _toggle_solo(self, track):
         new_state = not track.solo
@@ -370,30 +370,19 @@ class SMCMixerRing(ControlSurface):
             pan.value = pan.default_value
 
     # ----------------------------------------------------------- auto-arm
-    def _clear_implicit_arms(self):
-        # v4-v10 used Push-style implicit arm; remove any left in the set
-        for track in self.song().tracks:
-            try:
-                if track.can_be_armed and track.implicit_arm:
-                    track.implicit_arm = False
-            except Exception:
-                pass
-
     def _auto_arm(self):
         if not AUTO_ARM:
             return
-        track = self.song().view.selected_track
-        if track in list(self.song().tracks) and track.can_be_armed \
-                and track.has_midi_input and not track.arm:
-            track.arm = True              # non-exclusive: others stay armed
-
-    def _tick_auto_arm(self):
-        if self._arm_countdown is None:
-            return
-        self._arm_countdown -= 1
-        if self._arm_countdown <= 0:
-            self._arm_countdown = None
-            self._auto_arm()
+        selected = self.song().view.selected_track
+        for track in self.song().tracks:
+            if not track.can_be_armed:
+                continue
+            want = track == selected and track.has_midi_input
+            try:
+                if track.implicit_arm != want:
+                    track.implicit_arm = want
+            except Exception:
+                pass
 
     # --------------------------------------------------------- knob modes
     def _step_knob_mode(self, delta):
@@ -444,7 +433,7 @@ class SMCMixerRing(ControlSurface):
     def _after_selection(self):
         source = self._selection_source
         self._selection_source = None
-        self._arm_countdown = ARM_SETTLE_TICKS
+        self._auto_arm()
         if not FOLLOW_SELECTION:
             return
         tracks = self._visible_tracks()
@@ -468,7 +457,6 @@ class SMCMixerRing(ControlSurface):
         ControlSurface.update_display(self)
         self._safe(self._tick_gestures)
         self._safe(self._tick_repeat)
-        self._safe(self._tick_auto_arm)
         self._safe(self._refresh_leds)
 
     def _led(self, note, on):
@@ -480,7 +468,7 @@ class SMCMixerRing(ControlSurface):
     def _is_armed(self, track):
         if not track or not track.can_be_armed:
             return False
-        return track.arm
+        return track.arm or getattr(track, 'implicit_arm', False)
 
     def _refresh_leds(self):
         song = self.song()

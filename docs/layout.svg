@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 760" width="1200" height="760" font-family="DejaVu Sans, Arial, sans-serif">
 <rect width="1200" height="760" fill="#fff"/>
-<text x="40" y="40" font-size="24" font-weight="bold" fill="#212529">SMC-Mixer → Ableton Live 12.4 · "SMC_Mixer_Ring" v11 layout</text>
+<text x="40" y="40" font-size="24" font-weight="bold" fill="#212529">SMC-Mixer → Ableton Live 12.4 · "SMC_Mixer_Ring" v12 layout</text>
 <text x="40" y="64" font-size="14" fill="#495057">DAW mode · Control Surface = SMC_Mixer_Ring, In/Out = SMC-Mixer · the 8 strips = the 8 tracks inside Live's box</text>
 <rect x="30" y="85" width="1140" height="470" rx="18" fill="#f1f3f5" stroke="#868e96" stroke-width="2"/>
 <text x="100" y="112" font-size="13" font-weight="bold" text-anchor="middle" fill="#495057">1</text>
@@ -154,9 +154,9 @@
 <text x="40" y="611" font-size="13" font-weight="bold" fill="#343a40">Fader</text>
 <text x="150" y="611" font-size="13" fill="#343a40">Volume · catches up smoothly (value scaling), no value sent back → LED (red dot) stays calm</text>
 <text x="40" y="633" font-size="13" font-weight="bold" fill="#343a40">M · S · R</text>
-<text x="150" y="633" font-size="13" fill="#343a40">Mute (lit = muted) · Solo · Arm toggle (non-exclusive)</text>
+<text x="150" y="633" font-size="13" fill="#343a40">Mute (lit = muted) · Solo · Arm toggle (also switches auto-arm off)</text>
 <text x="40" y="655" font-size="13" font-weight="bold" fill="#343a40">□</text>
-<text x="150" y="655" font-size="13" fill="#343a40">Select track (auto-arms MIDI track, others stay armed) · lit □ again = next knob mode</text>
+<text x="150" y="655" font-size="13" fill="#343a40">Select track (exclusive auto-arm for MIDI tracks) · lit □ again = next knob mode</text>
 <text x="40" y="677" font-size="13" font-weight="bold" fill="#343a40">Knob push</text>
 <text x="150" y="677" font-size="13" fill="#343a40">Track mode: K1–6 send off, K7 pan centre · Pan mode: pan centre (if the unit sends push)</text>
 <text x="40" y="699" font-size="13" font-weight="bold" fill="#343a40">Rew / FF</text>

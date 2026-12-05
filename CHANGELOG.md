@@ -1,5 +1,9 @@
 # Changelog
 
+## v12 (2026-12-05)
+- Back to exclusive, Push-style auto-arm (the arm follows the selection); the non-exclusive v11 variant felt odd in practice.
+- Kept from v11: R toggles arm, including switching the auto-arm off on the selected track; « » jump between groups.
+
 ## v11 (2026-12-05)
 - Auto-arm is non-exclusive: the selected MIDI track gets a normal arm after ~300 ms; other armed tracks stay armed. Leftover Push-style implicit arms are cleared on load.
 - R toggles arm freely (un-arming the selected track works; a manual change cancels a pending auto-arm).

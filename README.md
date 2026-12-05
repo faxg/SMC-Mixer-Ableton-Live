@@ -8,7 +8,7 @@ Live's built-in **MackieControl** script works with the SMC-Mixer, but it was wr
 - **Knobs work on the selected track:** Sends A–F, Pan, Main volume. Or switch to **Device** mode (selected device, parameters 1–8) or **Pan** mode.
 - **View-aware arrows:** scenes and tracks in Session view, tracks and locators in Arrangement view. Hold for fast repeat.
 - **No flashing fader LEDs:** faders catch up smoothly (value scaling) instead of blinking until picked up. Fader moves still write automation.
-- **Auto-arm on select** for MIDI tracks: the track you land on gets armed, non-exclusively. Other armed tracks stay armed, and R toggles arm freely.
+- **Auto-arm on select** for MIDI tracks, like Push: the arm moves with the selection. Tracks you armed with R stay armed, and R on the auto-armed track turns it off.
 - **« » jump between group tracks**, which suits templates built from groups.
 - Button LEDs follow Live (mute, solo, arm, select, play, record).
 
@@ -28,7 +28,7 @@ Live's built-in **MackieControl** script works with the SMC-Mixer, but it was wr
 4. **Settings → Link, Tempo & MIDI:**
    - Control Surface: **SMC_Mixer_Ring**, Input **SMC-Mixer**, Output **SMC-Mixer**.
    - MIDI Ports → In: SMC-Mixer: **Track off**, **Remote on**. Out: SMC-Mixer: **Remote on** (button LEDs).
-5. Live's status bar shows `SMC-Mixer Ring v11: ready`, and a coloured box appears in Session view.
+5. Live's status bar shows `SMC-Mixer Ring v12: ready`, and a coloured box appears in Session view.
 
 ## Layout
 
@@ -39,7 +39,7 @@ Live's built-in **MackieControl** script works with the SMC-Mixer, but it was wr
 | **Knobs: Device mode** | Selected device, parameters 1–8 (racks: Macros 1–8; plug-ins: the first 8 *Configured* parameters) |
 | **Knobs: Pan mode** | Pan of the 8 tracks in the box |
 | **Knob push** (if your unit sends it) | Track mode: K1–6 send off, K7 pan centre · Pan mode: pan centre |
-| **M / S / R** | Mute (lit = muted) · Solo (respects Exclusive Solo) · Arm toggle (non-exclusive) |
+| **M / S / R** | Mute (lit = muted) · Solo (respects Exclusive Solo) · Arm toggle (R on the auto-armed track turns the auto-arm off) |
 | **□** | Select track (box stays put). Press the **lit □ again** = next knob mode (Track → Device → Pan) |
 | **▲ ▼** | Session: previous / next scene · Arrangement: previous / next track (scrolls into view) |
 | **◀ ▶** | Session: previous / next track · Arrangement: previous / next locator |
@@ -60,8 +60,7 @@ At the top of `SMC_Mixer_Ring/SMCMixerRing.py`:
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `AUTO_ARM` | `True` | The MIDI track you select is armed after it settles (others stay armed) |
-| `ARM_SETTLE_TICKS` | `3` | How long (×100 ms) a selection must rest before auto-arm, so holding an arrow doesn't arm every track it passes |
+| `AUTO_ARM` | `True` | Selecting a MIDI track arms it exclusively ("armed by selection", like Push) |
 | `FOLLOW_SELECTION` | `True` | The box follows the selected track |
 | `KNOB_SENSITIVITY` | `2.0` | Higher = fewer knob turns for full range |
 | `PICKUP_WINDOW` | `0.02` | How close (0–1) a fader must be to count as caught |
