@@ -1,0 +1,94 @@
+# SMC-Mixer Ring: M-VAVE SMC-Mixer control surface for Ableton Live 12
+
+An unofficial Ableton Live control-surface script for the **M-VAVE SMC-Mixer** (8 faders, 8 knobs, M/S/R/□ per channel, transport, arrows).
+
+Live's built-in **MackieControl** script works with the SMC-Mixer, but it was written for Mackie desks with scribble-strip displays. With the SMC-Mixer you can't see which tracks the faders control. This script fixes that and adds a workflow built for a display-less controller:
+
+- **Visible session box** around the 8 tracks under the faders. It follows the track you select, by one track at a time.
+- **Knobs work on the selected track:** Sends A–F, Pan, Main volume. Or switch to **Device** mode (selected device, parameters 1–8) or **Pan** mode.
+- **View-aware arrows:** scenes and tracks in Session view, tracks and locators in Arrangement view. Hold for fast repeat.
+- **No flashing fader LEDs:** faders catch up smoothly (value scaling) instead of blinking until picked up. Fader moves still write automation.
+- **Auto-arm on select** for MIDI tracks, like Push. Tracks you armed yourself stay armed.
+- Button LEDs follow Live (mute, solo, arm, select, play, record).
+
+![SMC-Mixer layout in Live](docs/layout.png)
+
+## Requirements
+- Ableton Live 12 (developed and tested on Live 12.4 beta, Windows 11). It uses Live's legacy `_Framework`, which Live 12 still ships.
+- M-VAVE SMC-Mixer in **DAW mode** (the factory Mackie Control mode), connected by USB. Turn Bluetooth off at the desk.
+
+## Install
+1. Download or clone this repository.
+2. Copy the folder **`SMC_Mixer_Ring`** into your User Library's `Remote Scripts` folder:
+   - Windows: `Documents\Ableton\User Library\Remote Scripts\`
+   - macOS: `~/Music/Ableton/User Library/Remote Scripts/`
+   - **Check where your User Library really is:** Live → Settings → Library → *Location of User Library*. If your Documents folder syncs with OneDrive, it's usually `C:\Users\<you>\OneDrive\Documents\Ableton\User Library`. Create `Remote Scripts` if it doesn't exist.
+3. Restart Live.
+4. **Settings → Link, Tempo & MIDI:**
+   - Control Surface: **SMC_Mixer_Ring**, Input **SMC-Mixer**, Output **SMC-Mixer**.
+   - MIDI Ports → In: SMC-Mixer: **Track off**, **Remote on**. Out: SMC-Mixer: **Remote on** (button LEDs).
+5. Live's status bar shows `SMC-Mixer Ring v10: ready`, and a coloured box appears in Session view.
+
+## Layout
+
+| Control | Function |
+|---|---|
+| **Fader 1–8** | Volume of track 1–8 in the box. Out-of-step faders catch up smoothly; nothing is sent back, so the fader LEDs stay calm. |
+| **Knobs: Track mode** (default) | Selected track: K1–K6 = Send A–F, K7 = Pan, K8 = Main volume |
+| **Knobs: Device mode** | Selected device, parameters 1–8 (racks: Macros 1–8; plug-ins: the first 8 *Configured* parameters) |
+| **Knobs: Pan mode** | Pan of the 8 tracks in the box |
+| **Knob push** (if your unit sends it) | Track mode: K1–6 send off, K7 pan centre · Pan mode: pan centre |
+| **M / S / R** | Mute (lit = muted) · Solo (respects Exclusive Solo) · Arm |
+| **□** | Select track (box stays put). Press the **lit □ again** = next knob mode (Track → Device → Pan) |
+| **▲ ▼** | Session: previous / next scene · Arrangement: previous / next track (scrolls into view) |
+| **◀ ▶** | Session: previous / next track · Arrangement: previous / next locator |
+| **« »** | Move the box by 8 tracks |
+| **Rew / FF** | Jump 1 bar back / forward |
+| **Stop** | Stop · when already stopped: back to the start |
+| **Play / Rec** | Play · Arrangement record on/off |
+
+Hold ▲ ▼ ◀ ▶ / Rew / FF to repeat: it starts after ~0.4 s, then gets faster after ~1.5 s.
+
+**Box behaviour:**
+- ◀ ▶ and ▲ ▼ move the box only when the selection leaves it, by one track.
+- Clicking a track with the mouse makes that track the first in the box.
+- In Session view the box row follows the selected scene.
+
+## Settings
+At the top of `SMC_Mixer_Ring/SMCMixerRing.py`:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `AUTO_ARM` | `True` | Selecting a MIDI track arms it ("armed by selection") |
+| `FOLLOW_SELECTION` | `True` | The box follows the selected track |
+| `KNOB_SENSITIVITY` | `2.0` | Higher = fewer knob turns for full range |
+| `PICKUP_WINDOW` | `0.02` | How close (0–1) a fader must be to count as caught |
+| `REPEAT_DELAY_TICKS` / `REPEAT_FAST_TICKS` | `4` / `15` | Hold-to-repeat timing (1 tick ≈ 100 ms) |
+| `DEBUG_MIDI` | `False` | Log every incoming button message to Live's `Log.txt` |
+
+Restart Live after editing.
+
+## SMC-Mixer MIDI (DAW mode)
+These are standard Mackie Control messages on MIDI channel 1, cross-checked with [Mixxx's SMC-Mixer mapping](https://github.com/mixxxdj/mixxx/tree/main/res/controllers).
+
+| Control | Message |
+|---|---|
+| Faders 1–8 | Pitch bend, channels 1–8 |
+| Knobs 1–8 | CC 16–23, relative (1 = right, 65 = left) |
+| R / S / M / □ 1–8 | Notes 0–7 / 8–15 / 16–23 / 24–31 |
+| « » | Notes 46 / 47 |
+| Rew FF Stop Play Rec | Notes 91 92 93 94 95 |
+| ▲ ▼ ◀ ▶ | Notes 96 97 98 99 |
+
+## Troubleshooting
+- **Script not in the Control Surface list:** it's in the wrong `Remote Scripts` folder. Check *Location of User Library* (OneDrive!), then restart Live.
+- **Box visible, but nothing reacts:** In/Out not set to SMC-Mixer, the SMC is in CC/User mode, or Bluetooth and USB are both connected.
+- **Buttons play notes on a track:** In: SMC-Mixer has *Track* on. Turn it off.
+- **Something else:** set `DEBUG_MIDI = True`, press the buttons, quit Live, and look for `SMC-Mixer Ring` in `Log.txt` (Windows: `%APPDATA%\Ableton\Live x.x.x\Preferences\Log.txt`).
+
+## Notes
+- This is an unofficial script, not affiliated with M-VAVE or Ableton. It uses Live's undocumented Python remote-script API, which can change between Live versions.
+- Developed with Claude (Anthropic) for a home-studio setup.
+
+## License
+MIT. See [LICENSE](LICENSE).
