@@ -1,5 +1,10 @@
 # Changelog
 
+## v11 (2026-12-05)
+- Auto-arm is non-exclusive: the selected MIDI track gets a normal arm after ~300 ms; other armed tracks stay armed. Leftover Push-style implicit arms are cleared on load.
+- R toggles arm freely (un-arming the selected track works; a manual change cancels a pending auto-arm).
+- « » jump to the previous / next group track, or 8 tracks when there is no group in that direction.
+
 ## v10 (2026-12-05)
 - Arrangement view: ▲ ▼ use Live's own view navigation, so the selected track scrolls into view.
 - Hold ▲ ▼ ◀ ▶ / Rew / FF for auto-repeat (faster after ~1.5 s).
