@@ -1,5 +1,19 @@
 # Changelog
 
+## v15 (2026-12-05): code review
+Fixes:
+- Arrangement view: an arrow press at the end of the track list left a stale "arrow" marker, so the next mouse click scrolled minimally instead of making the clicked track first.
+- Removed the fragile scene flag; the scene follow-up is now idempotent instead.
+- Held buttons stop after ~30 s if a release message gets lost (`REPEAT_MAX_TICKS`).
+- LEDs are resent after a port change or replug (`refresh_state` clears the LED cache).
+- Each repeated step is error-guarded on its own; teardown removes each listener independently.
+
+Quality:
+- One `VERSION` constant; named constants for knob roles (`TRACK_MODE_SENDS`, `PAN_KNOB`, `MAIN_KNOB`) and strip rows.
+- One helper for "tracks under the strips" (`_box_tracks`), one for selecting (`_select_track`), one for moving the box (`_set_offsets`).
+- Button handling via a dispatch table; fader value scaling as a pure function.
+- Added unit tests with Live API stubs (`tests/`).
+
 ## v14 (2026-12-05)
 - Status bar messages are debounced: nothing is written while you step or hold an arrow; the final scene / track / mode name appears ~250 ms after you stop (`STATUS_DELAY_TICKS`).
 

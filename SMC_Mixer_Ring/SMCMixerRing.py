@@ -1,4 +1,4 @@
-# SMC-Mixer Ring  v14  (Live 12.4)
+# SMC-Mixer Ring  (Live 12.4)
 # Control-surface script for the M-VAVE SMC-Mixer in DAW (Mackie) mode.
 #
 # SMC-Mixer messages (standard Mackie Control, MIDI ch 1):
@@ -29,6 +29,7 @@
 #   Rew FF       jump 1 bar back / forward
 #   Stop         stop; when already stopped: back to start
 #   Play         play                       Rec   Arrangement record on/off
+#   Hold arrows / Rew / FF to repeat.
 #
 # AUTO_ARM: selecting a MIDI track (SMC or mouse) arms it exclusively, the way
 # Push does ("armed by selection": the arm moves with the selection). Tracks you
@@ -42,27 +43,47 @@ from _Framework.SessionComponent import SessionComponent
 from _Framework.MixerComponent import MixerComponent
 from _Framework.DeviceComponent import DeviceComponent
 
-DEBUG_MIDI = False
-NUM_TRACKS = 8
-FOLLOW_SELECTION = True
-AUTO_ARM = True
-KNOB_SENSITIVITY = 2.0
-PICKUP_WINDOW = 0.02        # fader counts as "caught" within 2 %
-GESTURE_IDLE_TICKS = 4      # ~400 ms without movement ends an automation touch
+VERSION = 'v15'
+
+# ---------------------------------------------------------------- settings
+DEBUG_MIDI = False          # log every incoming button note to Live's Log.txt
+FOLLOW_SELECTION = True     # the box follows the selected track
+AUTO_ARM = True             # selecting a MIDI track arms it (Push-style)
+KNOB_SENSITIVITY = 2.0      # higher = fewer knob turns for the full range
+PICKUP_WINDOW = 0.02        # a fader counts as "caught" within 2 %
+GESTURE_IDLE_TICKS = 4      # ~400 ms without fader movement ends an automation touch
 REPEAT_DELAY_TICKS = 4      # hold ~400 ms before auto-repeat starts (1 tick = ~100 ms)
 REPEAT_FAST_TICKS = 15      # after ~1.5 s: 2 steps per tick
+REPEAT_MAX_TICKS = 300      # safety stop after ~30 s if a release message got lost
 STATUS_DELAY_TICKS = 2      # status bar text appears ~200-300 ms after the last step
 
-CH = 0
-REC, SOLO, MUTE, SELECT, KNOB_PUSH = 0, 8, 16, 24, 32
+# ------------------------------------------------------- SMC-Mixer (Mackie)
+NUM_TRACKS = 8
+CH = 0                                       # MIDI channel 1
+REC, SOLO, MUTE, SELECT, KNOB_PUSH = 0, 8, 16, 24, 32   # first note of each row
+STRIP_NOTES_END = KNOB_PUSH + NUM_TRACKS     # notes below this belong to a strip
 KNOB_CC = 16
 BANK_LEFT, BANK_RIGHT = 46, 47
 REW, FFWD, STOP, PLAY, RECORD = 91, 92, 93, 94, 95
 UP, DOWN, LEFT, RIGHT = 96, 97, 98, 99
-BUTTON_NOTES = list(range(0, 40)) + [BANK_LEFT, BANK_RIGHT] + list(range(91, 100))
-NOTE_ON, NOTE_OFF, PITCH_BEND = 0x90, 0x80, 0xE0
+BUTTON_NOTES = (list(range(STRIP_NOTES_END)) + [BANK_LEFT, BANK_RIGHT]
+                + [REW, FFWD, STOP, PLAY, RECORD, UP, DOWN, LEFT, RIGHT])
 REPEATABLE = (UP, DOWN, LEFT, RIGHT, REW, FFWD)
-MODES = ['Track', 'Device', 'Pan']
+NOTE_ON, NOTE_OFF, PITCH_BEND = 0x90, 0x80, 0xE0
+
+# ------------------------------------------------------------- knob modes
+TRACK_MODE_SENDS = 6        # K1-K6 = Send A-F of the selected track
+PAN_KNOB = 6                # K7 = pan of the selected track
+MAIN_KNOB = 7               # K8 = Main volume
+MODES = ('Track', 'Device', 'Pan')
+MODE_LABELS = {
+    'Track': 'Track (K1-6 sends, K7 pan, K8 Main)',
+    'Device': 'Device (selected device 1-8)',
+    'Pan': 'Pan (8 tracks in the box)',
+}
+
+# where a track selection came from (decides how the box follows)
+SRC_MOUSE, SRC_ARROW, SRC_BUTTON = None, 'arrow', 'button'
 
 
 class SMCMixerRing(ControlSurface):
@@ -71,26 +92,24 @@ class SMCMixerRing(ControlSurface):
         ControlSurface.__init__(self, c_instance)
         self._knob_mode = 0
         self._led_cache = {}
-        self._selection_source = None   # 'arrow' / 'button' / None (= mouse or other)
-        self._held = {}                  # repeatable note -> ticks held
-        self._scene_from_smc = False
-        self._status_text = None          # pending status bar message
+        self._selection_source = SRC_MOUSE
+        self._held = {}                         # repeatable note -> ticks held
+        self._status_text = None                # pending (debounced) status message
         self._status_wait = 0
-        self._fader_hw = [None] * NUM_TRACKS          # last hardware position 0..1
-        self._gestures = {}                            # strip -> (parameter, idle ticks)
+        self._fader_hw = [None] * NUM_TRACKS    # last hardware fader position 0..1
+        self._gestures = {}                     # strip -> (parameter, idle ticks)
         with self.component_guard():
             self._create_controls()
-            self._setup_session_and_mixer()
-            self._setup_device()
+            self._setup_components()
             self._apply_knob_mode(announce=False)
         self.song().view.add_selected_track_listener(self._on_selected_track)
         self.song().view.add_selected_scene_listener(self._on_selected_scene)
         self.schedule_message(2, self._auto_arm)
         self.schedule_message(2, self._follow_scene)
-        self.show_message('SMC-Mixer Ring v14: ready')
-        self.log_message('SMC-Mixer Ring v14: loaded')
+        self.show_message('SMC-Mixer Ring %s: ready' % VERSION)
+        self.log_message('SMC-Mixer Ring %s: loaded' % VERSION)
 
-    # ------------------------------------------------------------ controls
+    # ------------------------------------------------------------- setup
     def _create_controls(self):
         self._knobs = []
         for i in range(NUM_TRACKS):
@@ -102,21 +121,20 @@ class SMCMixerRing(ControlSurface):
                 pass
             self._knobs.append(knob)
 
-    def _setup_session_and_mixer(self):
+    def _setup_components(self):
         self._session = SessionComponent(NUM_TRACKS, 1)
         self._session.name = 'SMC_Session'
         self._mixer = MixerComponent(NUM_TRACKS)
         self._mixer.name = 'SMC_Mixer'
-        # mixer is NOT linked to the session: a scene (row) change must not
-        # reassign channel strips or rebuild the MIDI map; see _set_offsets
+        # The mixer is deliberately NOT linked to the session: a scene (row)
+        # change must not reassign channel strips or rebuild the MIDI map.
+        # _set_offsets keeps both in step when the columns move.
         self.set_highlighting_session_component(self._session)
-
-    def _setup_device(self):
         self._device = DeviceComponent()
         self._device.name = 'SMC_Device'
         self.set_device_component(self._device)
 
-    # ------------------------------------------------------- MIDI routing
+    # ------------------------------------------------------ MIDI routing
     def build_midi_map(self, midi_map_handle):
         ControlSurface.build_midi_map(self, midi_map_handle)
         script = self._c_instance.handle()
@@ -127,20 +145,9 @@ class SMCMixerRing(ControlSurface):
 
     def receive_midi(self, midi_bytes):
         if len(midi_bytes) == 3:
-            status = midi_bytes[0] & 0xF0
-            channel = midi_bytes[0] & 0x0F
+            status, channel = midi_bytes[0] & 0xF0, midi_bytes[0] & 0x0F
             if status in (NOTE_ON, NOTE_OFF):
-                if DEBUG_MIDI:
-                    self.log_message('SMC-Mixer Ring: note %s' % ' '.join('%02X' % b for b in midi_bytes))
-                if channel == CH:
-                    note = midi_bytes[1]
-                    pressed = status == NOTE_ON and midi_bytes[2] > 0
-                    if pressed:
-                        if note in REPEATABLE:
-                            self._held[note] = 0
-                        self._safe(self._on_button, note)
-                    else:
-                        self._held.pop(note, None)
+                self._on_note(channel, midi_bytes[1], status == NOTE_ON and midi_bytes[2] > 0, midi_bytes)
                 return
             if status == PITCH_BEND and channel < NUM_TRACKS:
                 value = (midi_bytes[1] | (midi_bytes[2] << 7)) / 16383.0
@@ -151,151 +158,254 @@ class SMCMixerRing(ControlSurface):
     def handle_nonsysex(self, midi_bytes):
         pass
 
+    def refresh_state(self):
+        # Live calls this e.g. after MIDI port changes or a replug:
+        # resend every LED instead of trusting the cache.
+        ControlSurface.refresh_state(self)
+        self._led_cache = {}
+
+    def _on_note(self, channel, note, pressed, midi_bytes):
+        if DEBUG_MIDI:
+            self.log_message('SMC-Mixer Ring: note %s' % ' '.join('%02X' % b for b in midi_bytes))
+        if channel != CH:
+            return
+        if not pressed:
+            self._held.pop(note, None)
+            return
+        if note in REPEATABLE:
+            self._held[note] = 0
+        self._safe(self._on_button, note)
+
     def _safe(self, func, *args):
         try:
             func(*args)
         except Exception as e:
-            self.log_message('SMC-Mixer Ring: error %s' % e)
+            self.log_message('SMC-Mixer Ring: error in %s: %s' % (getattr(func, '__name__', func), e))
 
-    # ---------------------------------------------------------- faders
+    # --------------------------------------------------- tracks in the box
+    def _visible_tracks(self):
+        return list(self.song().visible_tracks)
+
+    def _box_tracks(self, tracks=None):
+        """The 8 tracks under the strips (None where the box runs past the end)."""
+        tracks = self._visible_tracks() if tracks is None else tracks
+        offset = self._session.track_offset()
+        return [tracks[offset + i] if offset + i < len(tracks) else None
+                for i in range(NUM_TRACKS)]
+
+    def _track_at(self, index):
+        return self._box_tracks()[index]
+
+    # ------------------------------------------------------------ faders
     def _on_fader(self, index, hw):
-        track = self._track_at(index)
         previous = self._fader_hw[index]
         self._fader_hw[index] = hw
+        track = self._track_at(index)
         if track is None:
             return
         param = track.mixer_device.volume
         span = param.max - param.min
-        current = (param.value - param.min) / span if span else 0.0
-        if abs(hw - current) <= PICKUP_WINDOW or previous is None:
-            target = hw if abs(hw - current) <= PICKUP_WINDOW else current
-        elif hw > previous:     # moving up: close the gap proportionally
-            target = current + (hw - previous) * (1.0 - current) / max(1e-6, 1.0 - previous)
-        elif hw < previous:     # moving down
-            target = current - (previous - hw) * current / max(1e-6, previous)
-        else:
-            target = current
-        target = max(0.0, min(1.0, target))
-        if abs(target - hw) <= PICKUP_WINDOW:
-            target = hw
+        if not span:
+            return
+        current = (param.value - param.min) / span
+        target = self._scaled_target(current, hw, previous)
         if target != current:
             self._touch(index, param)
             param.value = param.min + target * span
+
+    @staticmethod
+    def _scaled_target(current, hw, previous):
+        """Value scaling: the parameter closes the gap to the fader proportionally."""
+        if abs(hw - current) <= PICKUP_WINDOW:
+            return hw                                   # caught: follow 1:1
+        if previous is None or hw == previous:
+            return current                              # no direction known yet
+        if hw > previous:
+            target = current + (hw - previous) * (1.0 - current) / max(1e-6, 1.0 - previous)
+        else:
+            target = current - (previous - hw) * current / max(1e-6, previous)
+        target = max(0.0, min(1.0, target))
+        return hw if abs(target - hw) <= PICKUP_WINDOW else target
 
     def _touch(self, index, param):
         gesture = self._gestures.get(index)
         if gesture is None or gesture[0] != param:
             if gesture is not None:
                 self._release(index)
-            try:
-                param.begin_gesture()
-            except Exception:
-                pass
+            self._call(param, 'begin_gesture')
         self._gestures[index] = (param, 0)
 
     def _release(self, index):
         param, _ = self._gestures.pop(index)
+        self._call(param, 'end_gesture')
+
+    @staticmethod
+    def _call(obj, method):
         try:
-            param.end_gesture()
+            getattr(obj, method)()
         except Exception:
-            pass
-
-    def _status(self, text):
-        # debounced: only the last message of a quick series is shown
-        self._status_text = text
-        self._status_wait = STATUS_DELAY_TICKS
-
-    def _tick_status(self):
-        if self._status_text is None:
-            return
-        if self._held:                    # still holding an arrow: keep waiting
-            self._status_wait = STATUS_DELAY_TICKS
-            return
-        self._status_wait -= 1
-        if self._status_wait <= 0:
-            self.show_message(self._status_text)
-            self._status_text = None
-
-    def _tick_repeat(self):
-        for note in list(self._held):
-            ticks = self._held[note] + 1
-            self._held[note] = ticks
-            if ticks >= REPEAT_DELAY_TICKS:
-                for _ in range(2 if ticks >= REPEAT_FAST_TICKS else 1):
-                    self._on_button(note)
-
-    def _tick_gestures(self):
-        for index in list(self._gestures):
-            param, idle = self._gestures[index]
-            if idle >= GESTURE_IDLE_TICKS:
-                self._release(index)
-            else:
-                self._gestures[index] = (param, idle + 1)
+            pass           # older Live versions / deleted tracks
 
     # ----------------------------------------------------------- buttons
-    def _track_at(self, index):
-        tracks = self._visible_tracks()
-        pos = self._session.track_offset() + index
-        return tracks[pos] if 0 <= pos < len(tracks) else None
-
     def _on_button(self, note):
+        if note < STRIP_NOTES_END:
+            self._on_strip_button(*divmod(note, NUM_TRACKS))
+            return
+        action = {
+            BANK_LEFT: lambda: self._jump_group(-1),
+            BANK_RIGHT: lambda: self._jump_group(1),
+            UP: lambda: self._vertical(-1),
+            DOWN: lambda: self._vertical(1),
+            LEFT: lambda: self._horizontal(-1),
+            RIGHT: lambda: self._horizontal(1),
+            PLAY: self.song().start_playing,
+            STOP: self._stop,
+            RECORD: self._toggle_record,
+            REW: lambda: self._jump_bar(-1),
+            FFWD: lambda: self._jump_bar(1),
+        }.get(note)
+        if action is not None:
+            action()
+
+    def _on_strip_button(self, row, index):
+        track = self._track_at(index)
+        if row == KNOB_PUSH // NUM_TRACKS:
+            self._knob_push(index, track)
+        elif track is None:
+            return
+        elif row == REC // NUM_TRACKS:
+            self._toggle_arm(track)
+        elif row == SOLO // NUM_TRACKS:
+            self._toggle_solo(track)
+        elif row == MUTE // NUM_TRACKS:
+            track.mute = not track.mute
+        elif row == SELECT // NUM_TRACKS:
+            if track == self.song().view.selected_track:
+                self._step_knob_mode(1)
+            else:
+                self._select_track(track, SRC_BUTTON)
+
+    def _stop(self):
         song = self.song()
-        if note < 40:
-            group, index = divmod(note, 8)
-            track = self._track_at(index)
-            if group == 4:
-                self._knob_push(index, track)
-                return
-            if track is None:
-                return
-            if group == 0:
-                self._toggle_arm(track)
-            elif group == 1:
-                self._toggle_solo(track)
-            elif group == 2:
-                track.mute = not track.mute
-            elif group == 3:
-                if track == song.view.selected_track:
-                    self._step_knob_mode(1)
-                else:
-                    self._selection_source = 'button'
-                    song.view.selected_track = track
-        elif note in (BANK_LEFT, BANK_RIGHT):
-            self._jump_group(-1 if note == BANK_LEFT else 1)
-        elif note in (UP, DOWN):
-            delta = -1 if note == UP else 1
-            if self._session_view_visible():
-                self._step_scene(delta)
-            else:
-                self._step_arrangement_track(delta)
-        elif note in (LEFT, RIGHT):
-            delta = -1 if note == LEFT else 1
-            if self._session_view_visible():
-                self._step_selection(delta)
-            elif delta < 0:
-                song.jump_to_prev_cue()
-                self._status('SMC: previous locator')
-            else:
-                song.jump_to_next_cue()
-                self._status('SMC: next locator')
-        elif note == PLAY:
-            song.start_playing()
-        elif note == STOP:
-            if song.is_playing:
-                song.stop_playing()
-            else:
-                song.current_song_time = 0.0
-        elif note == RECORD:
-            song.record_mode = not song.record_mode
-        elif note in (REW, FFWD):
-            bar = song.signature_numerator * 4.0 / song.signature_denominator
-            song.jump_by(-bar if note == REW else bar)
+        if song.is_playing:
+            song.stop_playing()
+        else:
+            song.current_song_time = 0.0
+
+    def _toggle_record(self):
+        self.song().record_mode = not self.song().record_mode
+
+    def _jump_bar(self, direction):
+        song = self.song()
+        bar = song.signature_numerator * 4.0 / song.signature_denominator
+        song.jump_by(direction * bar)
+
+    def _toggle_arm(self, track):
+        if not track.can_be_armed:
+            return
+        if getattr(track, 'implicit_arm', False) and not track.arm:
+            track.implicit_arm = False    # switch the auto-arm off
+        else:
+            track.arm = not track.arm     # explicit arm toggle, others untouched
+
+    def _toggle_solo(self, track):
+        song = self.song()
+        new_state = not track.solo
+        if new_state and getattr(song, 'exclusive_solo', False):
+            for other in list(song.tracks) + list(song.return_tracks):
+                if other != track and other.solo:
+                    other.solo = False
+        track.solo = new_state
+
+    def _knob_push(self, index, strip_track):
+        mode = MODES[self._knob_mode]
+        if mode == 'Track':
+            mixer = self.song().view.selected_track.mixer_device
+            if index < min(TRACK_MODE_SENDS, len(mixer.sends)):
+                send = mixer.sends[index]
+                send.value = send.min
+            elif index == PAN_KNOB:
+                mixer.panning.value = mixer.panning.default_value
+        elif mode == 'Pan' and strip_track is not None:
+            pan = strip_track.mixer_device.panning
+            pan.value = pan.default_value
+
+    # -------------------------------------------------------- navigation
+    def _app_view(self):
+        return Live.Application.get_application().view
 
     def _session_view_visible(self):
         try:
-            return Live.Application.get_application().view.is_view_visible('Session')
+            return self._app_view().is_view_visible('Session')
         except Exception:
             return False
+
+    def _vertical(self, delta):
+        if self._session_view_visible():
+            self._step_scene(delta)
+        else:
+            self._step_arrangement_track(delta)
+
+    def _horizontal(self, delta):
+        if self._session_view_visible():
+            self._step_track(delta)
+        else:
+            self._jump_locator(delta)
+
+    def _select_track(self, track, source):
+        """Select a track, remembering who asked (only if it really changes)."""
+        if track != self.song().view.selected_track:
+            self._selection_source = source
+            self.song().view.selected_track = track
+
+    def _step_track(self, delta):
+        tracks = self._visible_tracks()
+        if not tracks:
+            return
+        current = self.song().view.selected_track
+        index = tracks.index(current) + delta if current in tracks else 0
+        target = tracks[max(0, min(index, len(tracks) - 1))]
+        self._select_track(target, SRC_ARROW)
+        self._status('SMC: %s' % target.name)
+
+    def _step_arrangement_track(self, delta):
+        before = self.song().view.selected_track
+        try:
+            nav = Live.Application.Application.View.NavDirection
+            self._selection_source = SRC_ARROW
+            self._app_view().scroll_view(nav.up if delta < 0 else nav.down, 'Arranger', False)
+        except Exception as e:
+            self.log_message('SMC-Mixer Ring: scroll_view failed: %s' % e)
+        after = self.song().view.selected_track
+        if after != before:
+            self._status('SMC: %s' % after.name)
+        else:
+            self._selection_source = SRC_MOUSE     # nothing changed: don't leave it set
+            self._step_track(delta)                # fallback: select without scrolling
+
+    def _jump_locator(self, delta):
+        song = self.song()
+        if delta < 0:
+            song.jump_to_prev_cue()
+            self._status('SMC: previous locator')
+        else:
+            song.jump_to_next_cue()
+            self._status('SMC: next locator')
+
+    def _step_scene(self, delta):
+        scenes = list(self.song().scenes)
+        if not scenes:
+            return
+        current = self.song().view.selected_scene
+        index = scenes.index(current) + delta if current in scenes else 0
+        index = max(0, min(index, len(scenes) - 1))
+        if scenes[index] == current:
+            return
+        self.song().view.selected_scene = scenes[index]
+        # move the box right away (no ~100 ms two-step redraw); the scene
+        # listener's follow-up then finds nothing left to do
+        self._set_offsets(self._session.track_offset(), index)
+        self._status('SMC: %s' % (scenes[index].name or 'Scene %d' % (index + 1)))
 
     def _jump_group(self, direction):
         tracks = self._visible_tracks()
@@ -308,44 +418,25 @@ class SMCMixerRing(ControlSurface):
             behind = [i for i in groups if i < offset]
             target = behind[-1] if behind else offset - NUM_TRACKS
         self._set_track_offset(target)
-        if 0 <= target < len(tracks) and target in groups:
+        if target in groups:
             self._status('SMC: box at %s' % tracks[target].name)
 
-    def _step_arrangement_track(self, delta):
-        before = self.song().view.selected_track
-        self._selection_source = 'arrow'
-        try:
-            nav = Live.Application.Application.View.NavDirection
-            Live.Application.get_application().view.scroll_view(
-                nav.up if delta < 0 else nav.down, 'Arranger', False)
-        except Exception as e:
-            self.log_message('SMC-Mixer Ring: scroll_view failed %s' % e)
-        after = self.song().view.selected_track
-        if after == before:
-            self._step_selection(delta)   # fallback: select without scrolling
-        else:
-            self._status('SMC: %s' % after.name)
+    # ---------------------------------------------------------- the box
+    def _set_offsets(self, track_offset, scene_offset):
+        """Single place that moves the box; idempotent (no change = no work)."""
+        track_changed = track_offset != self._session.track_offset()
+        if track_changed or scene_offset != self._session.scene_offset():
+            self._session.set_offsets(track_offset, scene_offset)
+        if track_changed:
+            self._mixer.set_track_offset(track_offset)
 
-    def _step_scene(self, delta):
-        scenes = list(self.song().scenes)
-        if not scenes:
-            return
-        current = self.song().view.selected_scene
-        index = scenes.index(current) if current in scenes else 0
-        index = max(0, min(index + delta, len(scenes) - 1))
-        if scenes[index] == current:
-            return
-        self._scene_from_smc = True
-        self.song().view.selected_scene = scenes[index]
-        self._set_offsets(self._session.track_offset(), index)   # box moves now, not 100 ms later
-        name = scenes[index].name or 'Scene %d' % (index + 1)
-        self._status('SMC: %s' % name)
+    def _set_track_offset(self, offset):
+        count = len(self._visible_tracks())
+        offset = max(0, min(offset, max(0, count - 1)))
+        self._set_offsets(offset, self._session.scene_offset())
 
     def _on_selected_scene(self):
-        if self._scene_from_smc:          # already handled in _step_scene
-            self._scene_from_smc = False
-            return
-        self.schedule_message(1, self._follow_scene)   # mouse click on a scene
+        self.schedule_message(1, self._follow_scene)
 
     def _follow_scene(self):
         scenes = list(self.song().scenes)
@@ -353,141 +444,72 @@ class SMCMixerRing(ControlSurface):
         if current in scenes:
             self._set_offsets(self._session.track_offset(), scenes.index(current))
 
-    def _step_selection(self, delta):
+    def _on_selected_track(self):
+        self.schedule_message(1, self._after_selection)
+
+    def _after_selection(self):
+        source, self._selection_source = self._selection_source, SRC_MOUSE
+        self._auto_arm()
+        if not FOLLOW_SELECTION or source == SRC_BUTTON:   # SMC []: box stays put
+            return
         tracks = self._visible_tracks()
-        if not tracks:
-            return
         current = self.song().view.selected_track
-        if current in tracks:
-            index = max(0, min(tracks.index(current) + delta, len(tracks) - 1))
-        else:
-            index = 0
-        if tracks[index] != current:
-            self._selection_source = 'arrow'
-            self.song().view.selected_track = tracks[index]
-        self._status('SMC: %s' % tracks[index].name)
+        if current not in tracks:
+            return                                  # e.g. a return or the Main track
+        index = tracks.index(current)
+        offset = self._session.track_offset()
+        if source == SRC_ARROW:                     # scroll just enough
+            if index < offset:
+                self._set_track_offset(index)
+            elif index >= offset + NUM_TRACKS:
+                self._set_track_offset(index - NUM_TRACKS + 1)
+        else:                                       # mouse: clicked track becomes first
+            self._set_track_offset(index)
 
-    def _toggle_arm(self, track):
-        if not track.can_be_armed:
-            return
-        if getattr(track, 'implicit_arm', False) and not track.arm:
-            track.implicit_arm = False    # switch the auto-arm off
-            return
-        track.arm = not track.arm         # explicit arm toggle, others untouched
-
-    def _toggle_solo(self, track):
-        new_state = not track.solo
-        if new_state and getattr(self.song(), 'exclusive_solo', False):
-            for other in list(self.song().tracks) + list(self.song().return_tracks):
-                if other != track and other.solo:
-                    other.solo = False
-        track.solo = new_state
-
-    def _knob_push(self, index, strip_track):
-        mode = MODES[self._knob_mode]
-        if mode == 'Track':
-            track = self.song().view.selected_track
-            mixer = track.mixer_device
-            if index < min(6, len(mixer.sends)):
-                send = mixer.sends[index]
-                send.value = send.min
-            elif index == 6:
-                mixer.panning.value = mixer.panning.default_value
-        elif mode == 'Pan' and strip_track is not None:
-            pan = strip_track.mixer_device.panning
-            pan.value = pan.default_value
-
-    # ----------------------------------------------------------- auto-arm
     def _auto_arm(self):
         if not AUTO_ARM:
             return
         selected = self.song().view.selected_track
         for track in self.song().tracks:
-            if not track.can_be_armed:
-                continue
-            want = track == selected and track.has_midi_input
-            try:
-                if track.implicit_arm != want:
-                    track.implicit_arm = want
-            except Exception:
-                pass
+            if track.can_be_armed:
+                want = track == selected and track.has_midi_input
+                try:
+                    if track.implicit_arm != want:
+                        track.implicit_arm = want
+                except Exception:
+                    pass
 
-    # --------------------------------------------------------- knob modes
+    # -------------------------------------------------------- knob modes
     def _step_knob_mode(self, delta):
         self._knob_mode = (self._knob_mode + delta) % len(MODES)
         self._apply_knob_mode()
 
     def _apply_knob_mode(self, announce=True):
         mode = MODES[self._knob_mode]
+        selected = self._mixer.selected_strip()
+        master = self._mixer.master_strip()
+        strips = [self._mixer.channel_strip(i) for i in range(NUM_TRACKS)]
         with self.component_guard():
             self._device.set_parameter_controls(None)
-            selected = self._mixer.selected_strip()
-            selected.set_pan_control(None)
-            selected.set_send_controls(None)
-            self._mixer.master_strip().set_volume_control(None)
-            for i in range(NUM_TRACKS):
-                strip = self._mixer.channel_strip(i)
+            master.set_volume_control(None)
+            for strip in [selected] + strips:
                 strip.set_pan_control(None)
                 strip.set_send_controls(None)
             if mode == 'Track':
-                num_sends = min(6, len(self.song().return_tracks))
+                num_sends = min(TRACK_MODE_SENDS, len(self.song().return_tracks))
                 selected.set_send_controls(tuple(self._knobs[:num_sends]))
-                selected.set_pan_control(self._knobs[6])
-                self._mixer.master_strip().set_volume_control(self._knobs[7])
+                selected.set_pan_control(self._knobs[PAN_KNOB])
+                master.set_volume_control(self._knobs[MAIN_KNOB])
             elif mode == 'Device':
                 self._device.set_parameter_controls(tuple(self._knobs))
             else:
-                for i in range(NUM_TRACKS):
-                    self._mixer.channel_strip(i).set_pan_control(self._knobs[i])
+                for strip, knob in zip(strips, self._knobs):
+                    strip.set_pan_control(knob)
         self.request_rebuild_midi_map()
         if announce:
-            labels = {'Track': 'Track (K1-6 sends, K7 pan, K8 Main)',
-                      'Device': 'Device (selected device 1-8)',
-                      'Pan': 'Pan (8 tracks in the box)'}
-            self._status('SMC knobs: %s' % labels[mode])
+            self._status('SMC knobs: %s' % MODE_LABELS[mode])
 
-    # --------------------------------------------------------- navigation
-    def _visible_tracks(self):
-        return list(self.song().visible_tracks)
-
-    def _set_offsets(self, track_offset, scene_offset):
-        track_changed = track_offset != self._session.track_offset()
-        if track_changed or scene_offset != self._session.scene_offset():
-            self._session.set_offsets(track_offset, scene_offset)
-        if track_changed:
-            self._mixer.set_track_offset(track_offset)   # only when columns move
-
-    def _set_track_offset(self, offset):
-        count = len(self._visible_tracks())
-        offset = max(0, min(offset, max(0, count - 1)))
-        self._set_offsets(offset, self._session.scene_offset())
-
-    def _on_selected_track(self):
-        self.schedule_message(1, self._after_selection)
-
-    def _after_selection(self):
-        source = self._selection_source
-        self._selection_source = None
-        self._auto_arm()
-        if not FOLLOW_SELECTION:
-            return
-        tracks = self._visible_tracks()
-        current = self.song().view.selected_track
-        if current not in tracks:
-            return
-        index = tracks.index(current)
-        offset = self._session.track_offset()
-        if source == 'button':                      # SMC select: box stays put
-            return
-        if source == 'arrow':                       # SMC arrows: scroll just enough
-            if index < offset:
-                self._set_track_offset(index)
-            elif index >= offset + NUM_TRACKS:
-                self._set_track_offset(index - NUM_TRACKS + 1)
-        else:                                       # mouse click: track becomes first
-            self._set_track_offset(index)
-
-    # --------------------------------------------------------------- LEDs
+    # --------------------------------------------------- periodic (~100 ms)
     def update_display(self):
         ControlSurface.update_display(self)
         self._safe(self._tick_gestures)
@@ -495,25 +517,57 @@ class SMCMixerRing(ControlSurface):
         self._safe(self._tick_status)
         self._safe(self._refresh_leds)
 
+    def _tick_gestures(self):
+        for index in list(self._gestures):
+            param, idle = self._gestures[index]
+            if idle >= GESTURE_IDLE_TICKS:
+                self._release(index)
+            else:
+                self._gestures[index] = (param, idle + 1)
+
+    def _tick_repeat(self):
+        for note in list(self._held):
+            ticks = self._held[note] + 1
+            if ticks > REPEAT_MAX_TICKS:            # lost release message: stop
+                del self._held[note]
+                continue
+            self._held[note] = ticks
+            if ticks >= REPEAT_DELAY_TICKS:
+                for _ in range(2 if ticks >= REPEAT_FAST_TICKS else 1):
+                    self._safe(self._on_button, note)
+
+    def _status(self, text):
+        """Debounced status bar message: only the last of a quick series is shown."""
+        self._status_text = text
+        self._status_wait = STATUS_DELAY_TICKS
+
+    def _tick_status(self):
+        if self._status_text is None:
+            return
+        if self._held:                              # still holding a button: wait
+            self._status_wait = STATUS_DELAY_TICKS
+            return
+        self._status_wait -= 1
+        if self._status_wait <= 0:
+            self.show_message(self._status_text)
+            self._status_text = None
+
+    # -------------------------------------------------------------- LEDs
     def _led(self, note, on):
         value = 127 if on else 0
         if self._led_cache.get(note) != value:
             self._led_cache[note] = value
             self._send_midi((NOTE_ON | CH, note, value))
 
-    def _is_armed(self, track):
-        if not track or not track.can_be_armed:
-            return False
-        return track.arm or getattr(track, 'implicit_arm', False)
+    @staticmethod
+    def _is_armed(track):
+        return bool(track and track.can_be_armed
+                    and (track.arm or getattr(track, 'implicit_arm', False)))
 
     def _refresh_leds(self):
         song = self.song()
         selected = song.view.selected_track
-        tracks = self._visible_tracks()                 # built once per refresh
-        offset = self._session.track_offset()
-        for i in range(NUM_TRACKS):
-            pos = offset + i
-            track = tracks[pos] if pos < len(tracks) else None
+        for i, track in enumerate(self._box_tracks()):
             self._led(REC + i, self._is_armed(track))
             self._led(SOLO + i, bool(track and track.solo))
             self._led(MUTE + i, bool(track and track.mute))
@@ -522,13 +576,15 @@ class SMCMixerRing(ControlSurface):
         self._led(STOP, not song.is_playing)
         self._led(RECORD, song.record_mode)
 
-    # ----------------------------------------------------------- teardown
+    # ---------------------------------------------------------- teardown
     def disconnect(self):
-        try:
-            self.song().view.remove_selected_track_listener(self._on_selected_track)
-            self.song().view.remove_selected_scene_listener(self._on_selected_scene)
-        except Exception:
-            pass
+        view = self.song().view
+        for remove, listener in ((view.remove_selected_track_listener, self._on_selected_track),
+                                 (view.remove_selected_scene_listener, self._on_selected_scene)):
+            try:
+                remove(listener)
+            except Exception:
+                pass
         for index in list(self._gestures):
             self._release(index)
         for note in list(self._led_cache):

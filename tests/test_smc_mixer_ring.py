@@ -1,0 +1,436 @@
+"""Unit tests for SMC_Mixer_Ring, run against small stand-ins for Live's API.
+
+    python tests/test_smc_mixer_ring.py
+
+They check the script's own logic (buttons, box, faders, repeat, LEDs); they
+cannot prove behaviour inside Live itself.
+"""
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, 'stubs'))
+sys.path.insert(0, os.path.dirname(HERE))
+
+import Live                                                   # noqa: E402
+from _Framework.ControlSurface import ControlSurface          # noqa: E402
+import SMC_Mixer_Ring.SMCMixerRing                              # noqa: E402
+
+M = sys.modules['SMC_Mixer_Ring.SMCMixerRing']                 # the module (constants)
+SMCMixerRing = M.SMCMixerRing
+
+
+# ------------------------------------------------------------- fake song
+class Param:
+    def __init__(self, value=0.0, lo=0.0, hi=1.0, default=0.0):
+        self.value, self.min, self.max, self.default_value = value, lo, hi, default
+        self.gestures = []
+
+    def begin_gesture(self):
+        self.gestures.append('begin')
+
+    def end_gesture(self):
+        self.gestures.append('end')
+
+
+class MixerDevice:
+    def __init__(self, num_sends):
+        self.volume = Param(0.85)
+        self.panning = Param(0.3, -1.0, 1.0, 0.0)
+        self.sends = [Param(0.5) for _ in range(num_sends)]
+
+
+class Track:
+    def __init__(self, name, midi=True, group=False, num_sends=6):
+        self.name = name
+        self.is_foldable = group
+        self.can_be_armed = not group
+        self.has_midi_input = midi and not group
+        self.arm = False
+        self.implicit_arm = False
+        self.solo = False
+        self.mute = False
+        self.mixer_device = MixerDevice(num_sends)
+
+
+class Scene:
+    def __init__(self, name):
+        self.name = name
+
+
+class View:
+    def __init__(self, song):
+        self._song = song
+        self._track = song.tracks[0]
+        self._scene = song.scenes[0]
+        self.track_listeners = []
+        self.scene_listeners = []
+
+    @property
+    def selected_track(self):
+        return self._track
+
+    @selected_track.setter
+    def selected_track(self, track):
+        self._track = track
+        for listener in list(self.track_listeners):
+            listener()
+
+    @property
+    def selected_scene(self):
+        return self._scene
+
+    @selected_scene.setter
+    def selected_scene(self, scene):
+        self._scene = scene
+        for listener in list(self.scene_listeners):
+            listener()
+
+    def add_selected_track_listener(self, f):
+        self.track_listeners.append(f)
+
+    def remove_selected_track_listener(self, f):
+        self.track_listeners.remove(f)
+
+    def add_selected_scene_listener(self, f):
+        self.scene_listeners.append(f)
+
+    def remove_selected_scene_listener(self, f):
+        self.scene_listeners.remove(f)
+
+
+class Song:
+    def __init__(self):
+        names = ['SECTIONS', 'DRUMS', 'KICK', 'PERC', 'BASS', 'BASSLINE', 'MUSIC',
+                 'CHORDS', 'MELODY', 'PAD', 'VOX', 'VOICE', 'FX', 'TEXTURE', 'RESAMPLE']
+        groups = {'DRUMS', 'BASS', 'MUSIC', 'VOX', 'FX'}
+        audio = {'PAD', 'VOICE', 'TEXTURE', 'RESAMPLE'}
+        self.tracks = [Track(n, midi=n not in audio, group=n in groups) for n in names]
+        self.visible_tracks = list(self.tracks)
+        self.return_tracks = [Track('Return %s' % c, midi=False) for c in 'ABCDEF']
+        self.scenes = [Scene('Scene %d' % i) for i in range(1, 10)]
+        self.view = View(self)
+        self.is_playing = False
+        self.record_mode = False
+        self.current_song_time = 16.0
+        self.signature_numerator, self.signature_denominator = 4, 4
+        self.jumps = []
+        self.cue_jumps = []
+        self.exclusive_solo = False
+
+    def start_playing(self):
+        self.is_playing = True
+
+    def stop_playing(self):
+        self.is_playing = False
+
+    def jump_by(self, beats):
+        self.jumps.append(beats)
+
+    def jump_to_prev_cue(self):
+        self.cue_jumps.append(-1)
+
+    def jump_to_next_cue(self):
+        self.cue_jumps.append(1)
+
+
+class CInstance:
+    def handle(self):
+        return 'script'
+
+
+# ------------------------------------------------------------------ tests
+class RingTest(unittest.TestCase):
+
+    def setUp(self):
+        self.song = Song()
+        ControlSurface.current_song = self.song
+        self.app_view = Live.Application.get_application().view
+        self.app_view.visible = 'Session'
+        self.app_view.on_scroll = None
+        self.ring = SMCMixerRing(CInstance())
+        self.flush()
+
+    # helpers
+    def flush(self):
+        while self.ring.scheduled:
+            self.ring.scheduled.pop(0)()
+
+    def press(self, note):
+        self.ring.receive_midi((0x90, note, 127))
+        self.flush()
+
+    def release(self, note):
+        self.ring.receive_midi((0x90, note, 0))
+
+    def tap(self, note):
+        self.press(note)
+        self.release(note)
+
+    def tick(self, n=1):
+        for _ in range(n):
+            self.ring.update_display()
+            self.flush()
+
+    def fader(self, index, value):
+        raw = int(round(value * 16383))
+        self.ring.receive_midi((0xE0 | index, raw & 0x7F, raw >> 7))
+
+    def offset(self):
+        return self.ring._session.track_offset()
+
+    def select(self, name):
+        """Mouse click on a track."""
+        self.song.view.selected_track = next(t for t in self.song.tracks if t.name == name)
+        self.flush()
+
+    def track(self, name):
+        return next(t for t in self.song.tracks if t.name == name)
+
+    # --- loading
+    def test_loads_and_draws_box(self):
+        self.assertIs(self.ring.highlight, self.ring._session)
+        self.assertIn('SMC-Mixer Ring %s: ready' % M.VERSION, self.ring.messages)
+        self.assertEqual(self.ring.logs[-1], 'SMC-Mixer Ring %s: loaded' % M.VERSION)
+
+    # --- strip buttons
+    def test_mute_solo_arm_toggle_track_in_box(self):
+        kick = self.track('KICK')                       # strip 3 (index 2)
+        self.tap(M.MUTE + 2)
+        self.tap(M.SOLO + 2)
+        self.tap(M.REC + 2)
+        self.assertTrue(kick.mute and kick.solo and kick.arm)
+        self.tap(M.REC + 2)
+        self.assertFalse(kick.arm)
+
+    def test_r_switches_auto_arm_off(self):
+        self.select('CHORDS')
+        chords = self.track('CHORDS')
+        self.assertTrue(chords.implicit_arm)
+        strip = self.ring._box_tracks().index(chords)
+        self.tap(M.REC + strip)
+        self.assertFalse(chords.implicit_arm or chords.arm)
+
+    def test_auto_arm_is_exclusive_and_midi_only(self):
+        self.select('CHORDS')
+        self.select('MELODY')
+        self.assertFalse(self.track('CHORDS').implicit_arm)
+        self.assertTrue(self.track('MELODY').implicit_arm)
+        self.select('PAD')                              # audio track
+        self.assertFalse(self.track('PAD').implicit_arm)
+        self.assertFalse(self.track('MELODY').implicit_arm)
+
+    def test_select_button_keeps_box_and_lit_select_cycles_mode(self):
+        self.tap(M.SELECT + 5)
+        self.assertEqual(self.song.view.selected_track.name, 'BASSLINE')
+        self.assertEqual(self.offset(), 0)
+        self.tap(M.SELECT + 5)                          # lit [] again
+        self.assertEqual(M.MODES[self.ring._knob_mode], 'Device')
+        self.assertEqual(len(self.ring.device_component.controls), 8)
+
+    # --- knob modes
+    def test_track_mode_maps_sends_pan_main(self):
+        strip = self.ring._mixer.selected_strip()
+        self.assertEqual(len(strip.sends), 6)
+        self.assertIs(strip.pan, self.ring._knobs[M.PAN_KNOB])
+        self.assertIs(self.ring._mixer.master_strip().volume, self.ring._knobs[M.MAIN_KNOB])
+
+    def test_pan_mode_and_back(self):
+        self.ring._step_knob_mode(2)                    # Track -> Pan
+        self.assertIs(self.ring._mixer.channel_strip(3).pan, self.ring._knobs[3])
+        self.assertIsNone(self.ring._mixer.selected_strip().sends)
+        self.ring._step_knob_mode(1)                    # Pan -> Track
+        self.assertIsNone(self.ring._mixer.channel_strip(3).pan)
+
+    # --- session view navigation
+    def test_scene_step_moves_selection_and_box_row_at_once(self):
+        self.tap(M.DOWN)
+        self.assertIs(self.song.view.selected_scene, self.song.scenes[1])
+        self.assertEqual(self.ring._session.scene_offset(), 1)
+        self.assertEqual(self.ring._mixer.set_track_offset_calls, 0)   # rows don't touch strips
+
+    def test_scene_step_stops_at_ends(self):
+        self.tap(M.UP)
+        self.assertIs(self.song.view.selected_scene, self.song.scenes[0])
+
+    def test_left_right_scroll_box_by_one(self):
+        self.song.view.selected_track = self.song.tracks[7]
+        self.flush()                                    # mouse: track 8 becomes first
+        self.assertEqual(self.offset(), 7)
+        self.tap(M.LEFT)                                # to track 7 -> box scrolls by one
+        self.assertEqual(self.offset(), 6)
+        for _ in range(8):
+            self.tap(M.RIGHT)
+        self.assertEqual(self.song.view.selected_track, self.song.tracks[14])
+        self.assertEqual(self.offset(), 7)              # selection at the box's right edge
+
+    def test_no_stale_arrow_source_at_list_end(self):
+        # regression (v14): in Arrangement view, an arrow press at the end of the
+        # list left SRC_ARROW behind, so the next mouse click scrolled "just
+        # enough" instead of making the clicked track the first in the box
+        self.app_view.visible = 'Arranger'
+        self.song.view.selected_track = self.song.tracks[14]
+        self.flush()
+        self.ring._set_track_offset(8)                  # last track inside the box
+        self.tap(M.DOWN)                                # nothing below: no change
+        self.select('PAD')                              # mouse click inside the box
+        self.assertEqual(self.offset(), 9)              # PAD (index 9) becomes first
+
+    def test_mouse_click_makes_track_first(self):
+        self.select('MELODY')
+        self.assertEqual(self.offset(), 8)
+
+    # --- arrangement view navigation
+    def test_arrangement_up_down_use_scroll_view(self):
+        self.app_view.visible = 'Arranger'
+        song = self.song
+
+        def scroll(direction):
+            i = song.tracks.index(song.view.selected_track)
+            song.view.selected_track = song.tracks[i + (1 if direction == 'down' else -1)]
+        self.app_view.on_scroll = scroll
+        self.tap(M.DOWN)
+        self.assertEqual(song.view.selected_track.name, 'DRUMS')
+        self.assertEqual(self.app_view.scroll_calls[-1], ('down', 'Arranger'))
+
+    def test_arrangement_fallback_when_scroll_does_nothing(self):
+        self.app_view.visible = 'Arranger'
+        self.tap(M.DOWN)
+        self.assertEqual(self.song.view.selected_track.name, 'DRUMS')
+        self.assertEqual(self.ring._selection_source, M.SRC_MOUSE)
+
+    def test_arrangement_left_right_jump_locators(self):
+        self.app_view.visible = 'Arranger'
+        self.tap(M.LEFT)
+        self.tap(M.RIGHT)
+        self.assertEqual(self.song.cue_jumps, [-1, 1])
+
+    # --- group banking
+    def test_bank_jumps_between_groups(self):
+        self.tap(M.BANK_RIGHT)
+        self.assertEqual(self.offset(), 1)              # DRUMS
+        self.tap(M.BANK_RIGHT)
+        self.assertEqual(self.offset(), 4)              # BASS
+        self.tap(M.BANK_LEFT)
+        self.assertEqual(self.offset(), 1)
+        self.tap(M.BANK_LEFT)
+        self.assertEqual(self.offset(), 0)              # no group left: max 8, clamped
+
+    def test_bank_without_groups_moves_eight(self):
+        for t in self.song.tracks:
+            t.is_foldable = False
+        self.tap(M.BANK_RIGHT)
+        self.assertEqual(self.offset(), 8)
+
+    # --- transport
+    def test_transport(self):
+        self.tap(M.PLAY)
+        self.assertTrue(self.song.is_playing)
+        self.tap(M.STOP)
+        self.assertFalse(self.song.is_playing)
+        self.tap(M.STOP)
+        self.assertEqual(self.song.current_song_time, 0.0)
+        self.tap(M.RECORD)
+        self.assertTrue(self.song.record_mode)
+        self.tap(M.REW)
+        self.tap(M.FFWD)
+        self.assertEqual(self.song.jumps, [-4.0, 4.0])
+
+    # --- faders
+    def test_fader_value_scaling_and_pickup(self):
+        vol = self.song.tracks[0].mixer_device.volume   # 0.85, fader is far below
+        self.fader(0, 0.20)
+        self.assertEqual(vol.value, 0.85)               # first message: direction unknown
+        self.fader(0, 0.30)
+        self.assertTrue(0.85 < vol.value < 1.0)         # moves up proportionally, no jump
+        self.fader(0, 0.10)
+        self.assertTrue(vol.value < 0.85)               # moves down proportionally
+        for v in [0.2, 0.4, 0.6, 0.8, 0.95, 1.0]:
+            self.fader(0, v)
+        self.assertAlmostEqual(vol.value, 1.0, places=3)  # caught at the top
+        self.fader(0, 0.5)
+        self.assertAlmostEqual(vol.value, 0.5, places=2)  # then 1:1
+
+    def test_fader_writes_one_automation_gesture(self):
+        vol = self.song.tracks[1].mixer_device.volume
+        vol.value = 0.5
+        for v in [0.49, 0.5, 0.52, 0.55]:
+            self.fader(1, v)
+        self.assertEqual(vol.gestures, ['begin'])
+        self.tick(M.GESTURE_IDLE_TICKS + 1)
+        self.assertEqual(vol.gestures, ['begin', 'end'])
+
+    def test_fader_past_end_of_set_is_ignored(self):
+        self.ring._set_track_offset(14)                 # strips 2-8 are empty
+        self.fader(5, 0.5)                              # must not raise
+        self.assertFalse(any('error' in line for line in self.ring.logs))
+
+    # --- hold to repeat + status debounce
+    def test_hold_repeats_then_stops_on_release(self):
+        self.press(M.DOWN)                              # first step
+        self.tick(M.REPEAT_DELAY_TICKS + 2)             # + 3 repeats
+        self.release(M.DOWN)
+        self.tick(5)
+        self.assertIs(self.song.view.selected_scene, self.song.scenes[4])
+
+    def test_lost_release_stops_after_max(self):
+        self.press(M.RIGHT)
+        self.tick(M.REPEAT_MAX_TICKS + 2)
+        self.assertEqual(self.ring._held, {})
+
+    def test_status_bar_waits_until_released(self):
+        before = len(self.ring.messages)
+        self.press(M.DOWN)
+        self.tick(M.REPEAT_DELAY_TICKS + 3)
+        self.assertEqual(len(self.ring.messages), before)   # nothing while holding
+        self.release(M.DOWN)
+        self.tick(M.STATUS_DELAY_TICKS + 1)
+        self.assertEqual(len(self.ring.messages), before + 1)
+        self.assertTrue(self.ring.messages[-1].startswith('SMC: Scene'))
+
+    # --- LEDs
+    def test_leds_follow_state_and_are_cached(self):
+        self.tick()
+        self.track('KICK').mute = True
+        self.ring.sent.clear()
+        self.tick()
+        self.assertIn((0x90, M.MUTE + 2, 127), self.ring.sent)
+        self.ring.sent.clear()
+        self.tick()
+        self.assertEqual(self.ring.sent, [])            # unchanged -> nothing sent
+
+    def test_refresh_state_resends_all_leds(self):
+        self.tick()
+        self.ring.sent.clear()
+        self.ring.refresh_state()
+        self.tick()
+        self.assertGreaterEqual(len(self.ring.sent), 4 * M.NUM_TRACKS + 3)
+
+    # --- MIDI routing / teardown
+    def test_build_midi_map_forwards_buttons_and_faders(self):
+        Live.MidiMap.forwarded.clear()
+        self.ring.build_midi_map('handle')
+        self.assertIn(('note', 0, M.DOWN), Live.MidiMap.forwarded)
+        self.assertIn(('pb', 7), Live.MidiMap.forwarded)
+        self.assertNotIn(('note', 0, 60), Live.MidiMap.forwarded)   # no keyboard notes
+
+    def test_disconnect_removes_listeners_and_clears_leds(self):
+        self.tick()
+        self.ring.sent.clear()
+        self.ring.disconnect()
+        self.assertEqual(self.song.view.track_listeners, [])
+        self.assertEqual(self.song.view.scene_listeners, [])
+        self.assertTrue(all(v == 0 for (_, _, v) in self.ring.sent))
+
+    def test_no_errors_logged(self):
+        self.tap(M.DOWN)
+        self.tap(M.RIGHT)
+        self.tap(M.KNOB_PUSH + 0)
+        self.tap(M.KNOB_PUSH + M.PAN_KNOB)
+        self.tick(3)
+        self.assertFalse([l for l in self.ring.logs if 'error' in l])
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

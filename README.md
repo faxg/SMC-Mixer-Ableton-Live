@@ -28,7 +28,7 @@ Live's built-in **MackieControl** script works with the SMC-Mixer, but it was wr
 4. **Settings → Link, Tempo & MIDI:**
    - Control Surface: **SMC_Mixer_Ring**, Input **SMC-Mixer**, Output **SMC-Mixer**.
    - MIDI Ports → In: SMC-Mixer: **Track off**, **Remote on**. Out: SMC-Mixer: **Remote on** (button LEDs).
-5. Live's status bar shows `SMC-Mixer Ring v14: ready`, and a coloured box appears in Session view.
+5. Live's status bar shows `SMC-Mixer Ring v15: ready`, and a coloured box appears in Session view.
 
 ## Layout
 
@@ -65,6 +65,7 @@ At the top of `SMC_Mixer_Ring/SMCMixerRing.py`:
 | `KNOB_SENSITIVITY` | `2.0` | Higher = fewer knob turns for full range |
 | `PICKUP_WINDOW` | `0.02` | How close (0–1) a fader must be to count as caught |
 | `REPEAT_DELAY_TICKS` / `REPEAT_FAST_TICKS` | `4` / `15` | Hold-to-repeat timing (1 tick ≈ 100 ms) |
+| `REPEAT_MAX_TICKS` | `300` | Safety stop for a held button whose release message got lost (~30 s) |
 | `STATUS_DELAY_TICKS` | `2` | Status bar text appears this many ticks (×~100 ms) after the last step |
 | `DEBUG_MIDI` | `False` | Log every incoming button message to Live's `Log.txt` |
 
@@ -87,6 +88,13 @@ These are standard Mackie Control messages on MIDI channel 1, cross-checked with
 - **Box visible, but nothing reacts:** In/Out not set to SMC-Mixer, the SMC is in CC/User mode, or Bluetooth and USB are both connected.
 - **Buttons play notes on a track:** In: SMC-Mixer has *Track* on. Turn it off.
 - **Something else:** set `DEBUG_MIDI = True`, press the buttons, quit Live, and look for `SMC-Mixer Ring` in `Log.txt` (Windows: `%APPDATA%\Ableton\Live x.x.x\Preferences\Log.txt`).
+
+## Development
+Unit tests run without Live, against small stand-ins for Live's API in `tests/stubs/`:
+```
+python tests/test_smc_mixer_ring.py
+```
+They cover buttons, knob modes, box navigation (Session and Arrangement), group banking, fader value scaling and automation gestures, hold-to-repeat, status debouncing, LEDs and teardown. They test the script's logic, not Live itself, so always try changes in Live too.
 
 ## Notes
 - This is an unofficial script, not affiliated with M-VAVE or Ableton. It uses Live's undocumented Python remote-script API, which can change between Live versions.
