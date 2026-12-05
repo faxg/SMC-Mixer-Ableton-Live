@@ -8,8 +8,9 @@ Live's built-in **MackieControl** script works with the SMC-Mixer, but it was wr
 - **Knobs work on the selected track:** Sends A–F, Pan, Main volume. Or switch to **Device** mode (selected device, parameters 1–8) or **Pan** mode.
 - **View-aware arrows:** scenes and tracks in Session view, tracks and locators in Arrangement view. Hold for fast repeat.
 - **No flashing fader LEDs:** faders catch up smoothly (value scaling) instead of blinking until picked up. Fader moves still write automation.
-- **Auto-arm on select** for MIDI tracks, like Push: the arm moves with the selection. Tracks you armed with R stay armed, and R on the auto-armed track turns it off.
+- **Auto-arm on select** for MIDI and audio tracks, like Push: the arm moves with the selection. Tracks you armed with R stay armed, and R on the auto-armed track turns it off.
 - **« » jump between group tracks**, which suits templates built from groups.
+- **Record into the selected clip slot** in Session view.
 - Button LEDs follow Live (mute, solo, arm, select, play, record).
 
 ![SMC-Mixer layout in Live](docs/layout.png)
@@ -28,7 +29,7 @@ Live's built-in **MackieControl** script works with the SMC-Mixer, but it was wr
 4. **Settings → Link, Tempo & MIDI:**
    - Control Surface: **SMC_Mixer_Ring**, Input **SMC-Mixer**, Output **SMC-Mixer**.
    - MIDI Ports → In: SMC-Mixer: **Track off**, **Remote on**. Out: SMC-Mixer: **Remote on** (button LEDs).
-5. Live's status bar shows `SMC-Mixer Ring v15: ready`, and a coloured box appears in Session view.
+5. Live's status bar shows `SMC-Mixer Ring v16: ready`, and a coloured box appears in Session view.
 
 ## Layout
 
@@ -46,7 +47,8 @@ Live's built-in **MackieControl** script works with the SMC-Mixer, but it was wr
 | **« »** | Move the box to the previous / next group track; if there is none in that direction, 8 tracks |
 | **Rew / FF** | Jump 1 bar back / forward |
 | **Stop** | Stop · when already stopped: back to the start |
-| **Play / Rec** | Play · Arrangement record on/off |
+| **Play** | Play |
+| **Rec** | Session view: record into the selected clip slot (arms the track if needed) · on a recording slot: stop recording · on a slot with a clip: Session Record (overdub) on/off · Arrangement view: Arrangement record on/off |
 
 Hold ▲ ▼ ◀ ▶ / Rew / FF to repeat: it starts after ~0.4 s, then gets faster after ~1.5 s.
 
@@ -60,7 +62,8 @@ At the top of `SMC_Mixer_Ring/SMCMixerRing.py`:
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `AUTO_ARM` | `True` | Selecting a MIDI track arms it exclusively ("armed by selection", like Push) |
+| `AUTO_ARM` | `True` | Selecting a track arms it exclusively ("armed by selection", like Push) |
+| `AUTO_ARM_AUDIO` | `True` | Include audio tracks. Arming switches input monitoring on, so watch for feedback with mics. |
 | `FOLLOW_SELECTION` | `True` | The box follows the selected track |
 | `KNOB_SENSITIVITY` | `2.0` | Higher = fewer knob turns for full range |
 | `PICKUP_WINDOW` | `0.02` | How close (0–1) a fader must be to count as caught |

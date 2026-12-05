@@ -28,12 +28,16 @@
 #   << >>        box to the previous / next group track (or 8 tracks if none)
 #   Rew FF       jump 1 bar back / forward
 #   Stop         stop; when already stopped: back to start
-#   Play         play                       Rec   Arrangement record on/off
+#   Play         play
+#   Rec          Session view: record into the selected clip slot (arms the
+#                track; on a recording slot: stop; on a filled slot: Session
+#                Record / overdub) · Arrangement view: Arrangement record
 #   Hold arrows / Rew / FF to repeat.
 #
-# AUTO_ARM: selecting a MIDI track (SMC or mouse) arms it exclusively, the way
-# Push does ("armed by selection": the arm moves with the selection). Tracks you
+# AUTO_ARM: selecting a track (SMC or mouse) arms it exclusively, the way Push
+# does ("armed by selection": the arm moves with the selection). Tracks you
 # armed yourself with R stay armed. R on the auto-armed track turns it off.
+# AUTO_ARM_AUDIO also auto-arms audio tracks (input monitoring switches on!).
 
 import Live
 from _Framework.ControlSurface import ControlSurface
@@ -43,12 +47,13 @@ from _Framework.SessionComponent import SessionComponent
 from _Framework.MixerComponent import MixerComponent
 from _Framework.DeviceComponent import DeviceComponent
 
-VERSION = 'v15'
+VERSION = 'v16'
 
 # ---------------------------------------------------------------- settings
 DEBUG_MIDI = False          # log every incoming button note to Live's Log.txt
 FOLLOW_SELECTION = True     # the box follows the selected track
 AUTO_ARM = True             # selecting a MIDI track arms it (Push-style)
+AUTO_ARM_AUDIO = True       # ...audio tracks too (careful: input monitoring / feedback)
 KNOB_SENSITIVITY = 2.0      # higher = fewer knob turns for the full range
 PICKUP_WINDOW = 0.02        # a fader counts as "caught" within 2 %
 GESTURE_IDLE_TICKS = 4      # ~400 ms without fader movement ends an automation touch
@@ -98,6 +103,7 @@ class SMCMixerRing(ControlSurface):
         self._status_wait = 0
         self._fader_hw = [None] * NUM_TRACKS    # last hardware fader position 0..1
         self._gestures = {}                     # strip -> (parameter, idle ticks)
+        self._auto_armed = set()                # tracks auto-armed with a normal arm
         with self.component_guard():
             self._create_controls()
             self._setup_components()
@@ -260,7 +266,7 @@ class SMCMixerRing(ControlSurface):
             RIGHT: lambda: self._horizontal(1),
             PLAY: self.song().start_playing,
             STOP: self._stop,
-            RECORD: self._toggle_record,
+            RECORD: self._record,
             REW: lambda: self._jump_bar(-1),
             FFWD: lambda: self._jump_bar(1),
         }.get(note)
@@ -292,8 +298,31 @@ class SMCMixerRing(ControlSurface):
         else:
             song.current_song_time = 0.0
 
-    def _toggle_record(self):
-        self.song().record_mode = not self.song().record_mode
+    def _record(self):
+        if self._session_view_visible():
+            self._record_into_selected_slot()
+        else:
+            self.song().record_mode = not self.song().record_mode
+
+    def _record_into_selected_slot(self):
+        song = self.song()
+        track = song.view.selected_track
+        slot = song.view.highlighted_clip_slot
+        if slot is None or not track.can_be_armed:
+            self._status('SMC: no recordable clip slot selected')
+            return
+        if slot.has_clip:
+            if slot.clip.is_recording:
+                slot.fire()                     # stop recording, clip keeps playing
+                self._status('SMC: recording stopped')
+            else:
+                song.session_record = not song.session_record   # overdub
+                self._status('SMC: Session Record %s' % ('on' if song.session_record else 'off'))
+            return
+        if not self._is_armed(track):
+            track.arm = True
+        slot.fire()                             # armed + empty slot = record
+        self._status('SMC: recording into %s' % track.name)
 
     def _jump_bar(self, direction):
         song = self.song()
@@ -307,6 +336,7 @@ class SMCMixerRing(ControlSurface):
             track.implicit_arm = False    # switch the auto-arm off
         else:
             track.arm = not track.arm     # explicit arm toggle, others untouched
+        self._auto_armed.discard(track)   # from now on the user owns this arm
 
     def _toggle_solo(self, track):
         song = self.song()
@@ -466,18 +496,36 @@ class SMCMixerRing(ControlSurface):
         else:                                       # mouse: clicked track becomes first
             self._set_track_offset(index)
 
+    def _wants_auto_arm(self, track):
+        return track.can_be_armed and (track.has_midi_input or AUTO_ARM_AUDIO)
+
     def _auto_arm(self):
         if not AUTO_ARM:
             return
         selected = self.song().view.selected_track
-        for track in self.song().tracks:
-            if track.can_be_armed:
-                want = track == selected and track.has_midi_input
+        # undo our own normal-arm fallbacks on tracks we left
+        for track in list(self._auto_armed):
+            if track != selected:
+                self._auto_armed.discard(track)
                 try:
-                    if track.implicit_arm != want:
-                        track.implicit_arm = want
+                    track.arm = False
                 except Exception:
                     pass
+        for track in self.song().tracks:
+            if not track.can_be_armed:
+                continue
+            want = track == selected and self._wants_auto_arm(track)
+            try:
+                if track.implicit_arm != want:
+                    track.implicit_arm = want
+            except Exception:
+                pass
+        # Live may refuse the Push-style arm (e.g. on audio tracks): fall back
+        # to a normal arm that we remove again when the selection moves on
+        if selected in list(self.song().tracks) and self._wants_auto_arm(selected) \
+                and not self._is_armed(selected) and selected not in self._auto_armed:
+            selected.arm = True
+            self._auto_armed.add(selected)
 
     # -------------------------------------------------------- knob modes
     def _step_knob_mode(self, delta):
@@ -559,6 +607,13 @@ class SMCMixerRing(ControlSurface):
             self._led_cache[note] = value
             self._send_midi((NOTE_ON | CH, note, value))
 
+    def _record_led(self, song):
+        if not self._session_view_visible():
+            return song.record_mode
+        slot = song.view.highlighted_clip_slot
+        recording = bool(slot is not None and slot.has_clip and slot.clip.is_recording)
+        return recording or song.session_record
+
     @staticmethod
     def _is_armed(track):
         return bool(track and track.can_be_armed
@@ -574,7 +629,7 @@ class SMCMixerRing(ControlSurface):
             self._led(SELECT + i, bool(track and track == selected))
         self._led(PLAY, song.is_playing)
         self._led(STOP, not song.is_playing)
-        self._led(RECORD, song.record_mode)
+        self._led(RECORD, self._record_led(song))
 
     # ---------------------------------------------------------- teardown
     def disconnect(self):

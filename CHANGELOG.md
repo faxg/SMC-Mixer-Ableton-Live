@@ -1,5 +1,10 @@
 # Changelog
 
+## v16 (2026-12-06)
+- Session view: Rec records into the selected clip slot (selected track × selected scene). It arms the track if needed; on a recording slot it stops; on a slot with a clip it toggles Session Record (overdub). Arrangement view keeps Arrangement record. The Rec LED shows the slot / Session Record state.
+- Auto-arm includes audio tracks (`AUTO_ARM_AUDIO`). If Live refuses the Push-style arm, the script uses a normal arm and removes it again when the selection moves on. Pressing R makes an arm the user's own.
+- Tests: 38 (clip-slot recording, audio auto-arm and fallback).
+
 ## v15 (2026-12-05): code review
 Fixes:
 - Arrangement view: an arrow press at the end of the track list left a stale "arrow" marker, so the next mouse click scrolled minimally instead of making the clicked track first.

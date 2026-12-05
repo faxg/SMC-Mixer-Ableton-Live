@@ -41,17 +41,54 @@ class MixerDevice:
         self.sends = [Param(0.5) for _ in range(num_sends)]
 
 
+class Clip:
+    def __init__(self, recording=False):
+        self.is_recording = recording
+
+
+class ClipSlot:
+    def __init__(self, track):
+        self.track = track
+        self.clip = None
+        self.fired = 0
+
+    @property
+    def has_clip(self):
+        return self.clip is not None
+
+    def fire(self):
+        self.fired += 1
+        if self.clip is None and self.track._armed():
+            self.clip = Clip(recording=True)      # armed + empty = start recording
+        elif self.clip is not None and self.clip.is_recording:
+            self.clip.is_recording = False        # stop recording
+
+
 class Track:
-    def __init__(self, name, midi=True, group=False, num_sends=6):
+    def __init__(self, name, midi=True, group=False, num_sends=6, implicit_ok=True):
         self.name = name
         self.is_foldable = group
         self.can_be_armed = not group
         self.has_midi_input = midi and not group
         self.arm = False
-        self.implicit_arm = False
         self.solo = False
         self.mute = False
         self.mixer_device = MixerDevice(num_sends)
+        self.clip_slots = [ClipSlot(self) for _ in range(9)]
+        self._implicit_ok = implicit_ok           # False: Live refuses Push-style arm
+        self._implicit = False
+
+    @property
+    def implicit_arm(self):
+        return self._implicit
+
+    @implicit_arm.setter
+    def implicit_arm(self, value):
+        if self._implicit_ok:
+            self._implicit = value
+
+    def _armed(self):
+        return self.arm or self._implicit
 
 
 class Scene:
@@ -87,6 +124,12 @@ class View:
         for listener in list(self.scene_listeners):
             listener()
 
+    @property
+    def highlighted_clip_slot(self):
+        if not self._track.can_be_armed and self._track.is_foldable:
+            return None
+        return self._track.clip_slots[self._song.scenes.index(self._scene)]
+
     def add_selected_track_listener(self, f):
         self.track_listeners.append(f)
 
@@ -106,7 +149,8 @@ class Song:
                  'CHORDS', 'MELODY', 'PAD', 'VOX', 'VOICE', 'FX', 'TEXTURE', 'RESAMPLE']
         groups = {'DRUMS', 'BASS', 'MUSIC', 'VOX', 'FX'}
         audio = {'PAD', 'VOICE', 'TEXTURE', 'RESAMPLE'}
-        self.tracks = [Track(n, midi=n not in audio, group=n in groups) for n in names]
+        self.tracks = [Track(n, midi=n not in audio, group=n in groups,
+                             implicit_ok=n != 'VOICE') for n in names]
         self.visible_tracks = list(self.tracks)
         self.return_tracks = [Track('Return %s' % c, midi=False) for c in 'ABCDEF']
         self.scenes = [Scene('Scene %d' % i) for i in range(1, 10)]
@@ -118,6 +162,7 @@ class Song:
         self.jumps = []
         self.cue_jumps = []
         self.exclusive_solo = False
+        self.session_record = False
 
     def start_playing(self):
         self.is_playing = True
@@ -212,14 +257,40 @@ class RingTest(unittest.TestCase):
         self.tap(M.REC + strip)
         self.assertFalse(chords.implicit_arm or chords.arm)
 
-    def test_auto_arm_is_exclusive_and_midi_only(self):
+    def test_auto_arm_is_exclusive(self):
         self.select('CHORDS')
         self.select('MELODY')
         self.assertFalse(self.track('CHORDS').implicit_arm)
         self.assertTrue(self.track('MELODY').implicit_arm)
-        self.select('PAD')                              # audio track
-        self.assertFalse(self.track('PAD').implicit_arm)
+
+    def test_auto_arm_audio_tracks(self):
+        self.select('PAD')                              # audio, Push-style arm accepted
+        self.assertTrue(self.track('PAD').implicit_arm)
         self.assertFalse(self.track('MELODY').implicit_arm)
+
+    def test_auto_arm_audio_fallback_is_removed_when_leaving(self):
+        voice = self.track('VOICE')                     # Live refuses implicit arm here
+        self.select('VOICE')
+        self.assertTrue(voice.arm)                      # normal-arm fallback
+        self.select('CHORDS')
+        self.assertFalse(voice.arm)                     # removed again, still exclusive
+
+    def test_r_keeps_user_arm_on_fallback_track(self):
+        voice = self.track('VOICE')
+        self.select('VOICE')
+        self.ring._toggle_arm(voice)                    # R: un-arm
+        self.assertFalse(voice.arm)
+        self.ring._toggle_arm(voice)                    # R: arm again -> user's arm now
+        self.select('CHORDS')
+        self.assertTrue(voice.arm)
+
+    def test_auto_arm_audio_can_be_disabled(self):
+        M.AUTO_ARM_AUDIO = False
+        try:
+            self.select('PAD')
+            self.assertFalse(self.track('PAD').implicit_arm or self.track('PAD').arm)
+        finally:
+            M.AUTO_ARM_AUDIO = True
 
     def test_select_button_keeps_box_and_lit_select_cycles_mode(self):
         self.tap(M.SELECT + 5)
@@ -331,11 +402,60 @@ class RingTest(unittest.TestCase):
         self.assertFalse(self.song.is_playing)
         self.tap(M.STOP)
         self.assertEqual(self.song.current_song_time, 0.0)
+        self.app_view.visible = 'Arranger'
         self.tap(M.RECORD)
         self.assertTrue(self.song.record_mode)
         self.tap(M.REW)
         self.tap(M.FFWD)
         self.assertEqual(self.song.jumps, [-4.0, 4.0])
+
+    # --- session record into the selected slot
+    def _slot(self):
+        return self.song.view.highlighted_clip_slot
+
+    def test_record_into_empty_slot_arms_and_records(self):
+        self.ring._auto_armed.clear()
+        M.AUTO_ARM = False
+        try:
+            self.select('CHORDS')
+            self.tap(M.DOWN)                            # scene 2
+            self.tap(M.RECORD)
+        finally:
+            M.AUTO_ARM = True
+        chords = self.track('CHORDS')
+        self.assertTrue(chords.arm)
+        self.assertTrue(self._slot().has_clip and self._slot().clip.is_recording)
+        self.assertIs(self._slot(), chords.clip_slots[1])
+        self.assertFalse(self.song.record_mode)         # arrangement untouched
+
+    def test_record_again_stops_recording(self):
+        self.select('CHORDS')
+        self.tap(M.RECORD)
+        self.tap(M.RECORD)
+        self.assertTrue(self._slot().has_clip)
+        self.assertFalse(self._slot().clip.is_recording)
+
+    def test_record_on_filled_slot_toggles_session_record(self):
+        self.select('CHORDS')
+        self._slot().clip = Clip()
+        self.tap(M.RECORD)
+        self.assertTrue(self.song.session_record)
+        self.tap(M.RECORD)
+        self.assertFalse(self.song.session_record)
+
+    def test_record_on_group_track_does_nothing(self):
+        self.select('DRUMS')
+        self.tap(M.RECORD)
+        self.tick(M.STATUS_DELAY_TICKS + 1)
+        self.assertIn('no recordable', self.ring.messages[-1])
+
+    def test_record_led_shows_slot_recording(self):
+        self.select('CHORDS')
+        self.tick()
+        self.ring.sent.clear()
+        self.tap(M.RECORD)
+        self.tick()
+        self.assertIn((0x90, M.RECORD, 127), self.ring.sent)
 
     # --- faders
     def test_fader_value_scaling_and_pickup(self):
