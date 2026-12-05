@@ -160,7 +160,7 @@
 <text x="40" y="677" font-size="13" font-weight="bold" fill="#343a40">Knob push</text>
 <text x="150" y="677" font-size="13" fill="#343a40">Track mode: K1–6 send off, K7 pan centre · Pan mode: pan centre (if the unit sends push)</text>
 <text x="40" y="699" font-size="13" font-weight="bold" fill="#343a40">Rew / FF</text>
-<text x="150" y="699" font-size="13" fill="#343a40">Jump 1 bar · Stop when stopped = to start · Rec: Session → selected clip slot, Arrangement → record</text>
+<text x="150" y="699" font-size="13" fill="#343a40">Jump 1 bar · Rec: Session → selected clip slot</text>
 <text x="800" y="585" font-size="16" font-weight="bold" fill="#212529">Knob modes (press lit □ again)</text>
 <text x="800" y="611" font-size="13" fill="#343a40" xml:space="preserve">TRACK (default): selected track</text>
 <text x="800" y="633" font-size="13" fill="#343a40" xml:space="preserve">  K1–K6 Send A–F · K7 Pan · K8 Main vol</text>
