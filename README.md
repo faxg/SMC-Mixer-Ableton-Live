@@ -28,7 +28,7 @@ Live's built-in **MackieControl** script works with the SMC-Mixer, but it was wr
 4. **Settings → Link, Tempo & MIDI:**
    - Control Surface: **SMC_Mixer_Ring**, Input **SMC-Mixer**, Output **SMC-Mixer**.
    - MIDI Ports → In: SMC-Mixer: **Track off**, **Remote on**. Out: SMC-Mixer: **Remote on** (button LEDs).
-5. Live's status bar shows `SMC-Mixer Ring v13: ready`, and a coloured box appears in Session view.
+5. Live's status bar shows `SMC-Mixer Ring v14: ready`, and a coloured box appears in Session view.
 
 ## Layout
 
@@ -65,6 +65,7 @@ At the top of `SMC_Mixer_Ring/SMCMixerRing.py`:
 | `KNOB_SENSITIVITY` | `2.0` | Higher = fewer knob turns for full range |
 | `PICKUP_WINDOW` | `0.02` | How close (0–1) a fader must be to count as caught |
 | `REPEAT_DELAY_TICKS` / `REPEAT_FAST_TICKS` | `4` / `15` | Hold-to-repeat timing (1 tick ≈ 100 ms) |
+| `STATUS_DELAY_TICKS` | `2` | Status bar text appears this many ticks (×~100 ms) after the last step |
 | `DEBUG_MIDI` | `False` | Log every incoming button message to Live's `Log.txt` |
 
 Restart Live after editing.

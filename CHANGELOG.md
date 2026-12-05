@@ -1,5 +1,8 @@
 # Changelog
 
+## v14 (2026-12-05)
+- Status bar messages are debounced: nothing is written while you step or hold an arrow; the final scene / track / mode name appears ~250 ms after you stop (`STATUS_DELAY_TICKS`).
+
 ## v13 (2026-12-05)
 - Session view scene stepping is smoother: the box moves in the same step as the selection (no ~100 ms two-stage redraw).
 - The mixer is no longer linked to the session box, so a row change no longer reassigns channel strips or rebuilds the MIDI map. Columns still update the mixer.
