@@ -1,4 +1,4 @@
-# SMC-Mixer Ring  v13  (Live 12.4)
+# SMC-Mixer Ring  v14  (Live 12.4)
 # Control-surface script for the M-VAVE SMC-Mixer in DAW (Mackie) mode.
 #
 # SMC-Mixer messages (standard Mackie Control, MIDI ch 1):
@@ -51,6 +51,7 @@ PICKUP_WINDOW = 0.02        # fader counts as "caught" within 2 %
 GESTURE_IDLE_TICKS = 4      # ~400 ms without movement ends an automation touch
 REPEAT_DELAY_TICKS = 4      # hold ~400 ms before auto-repeat starts (1 tick = ~100 ms)
 REPEAT_FAST_TICKS = 15      # after ~1.5 s: 2 steps per tick
+STATUS_DELAY_TICKS = 2      # status bar text appears ~200-300 ms after the last step
 
 CH = 0
 REC, SOLO, MUTE, SELECT, KNOB_PUSH = 0, 8, 16, 24, 32
@@ -73,6 +74,8 @@ class SMCMixerRing(ControlSurface):
         self._selection_source = None   # 'arrow' / 'button' / None (= mouse or other)
         self._held = {}                  # repeatable note -> ticks held
         self._scene_from_smc = False
+        self._status_text = None          # pending status bar message
+        self._status_wait = 0
         self._fader_hw = [None] * NUM_TRACKS          # last hardware position 0..1
         self._gestures = {}                            # strip -> (parameter, idle ticks)
         with self.component_guard():
@@ -84,8 +87,8 @@ class SMCMixerRing(ControlSurface):
         self.song().view.add_selected_scene_listener(self._on_selected_scene)
         self.schedule_message(2, self._auto_arm)
         self.schedule_message(2, self._follow_scene)
-        self.show_message('SMC-Mixer Ring v13: ready')
-        self.log_message('SMC-Mixer Ring v13: loaded')
+        self.show_message('SMC-Mixer Ring v14: ready')
+        self.log_message('SMC-Mixer Ring v14: loaded')
 
     # ------------------------------------------------------------ controls
     def _create_controls(self):
@@ -197,6 +200,22 @@ class SMCMixerRing(ControlSurface):
         except Exception:
             pass
 
+    def _status(self, text):
+        # debounced: only the last message of a quick series is shown
+        self._status_text = text
+        self._status_wait = STATUS_DELAY_TICKS
+
+    def _tick_status(self):
+        if self._status_text is None:
+            return
+        if self._held:                    # still holding an arrow: keep waiting
+            self._status_wait = STATUS_DELAY_TICKS
+            return
+        self._status_wait -= 1
+        if self._status_wait <= 0:
+            self.show_message(self._status_text)
+            self._status_text = None
+
     def _tick_repeat(self):
         for note in list(self._held):
             ticks = self._held[note] + 1
@@ -255,10 +274,10 @@ class SMCMixerRing(ControlSurface):
                 self._step_selection(delta)
             elif delta < 0:
                 song.jump_to_prev_cue()
-                self.show_message('SMC: previous locator')
+                self._status('SMC: previous locator')
             else:
                 song.jump_to_next_cue()
-                self.show_message('SMC: next locator')
+                self._status('SMC: next locator')
         elif note == PLAY:
             song.start_playing()
         elif note == STOP:
@@ -290,7 +309,7 @@ class SMCMixerRing(ControlSurface):
             target = behind[-1] if behind else offset - NUM_TRACKS
         self._set_track_offset(target)
         if 0 <= target < len(tracks) and target in groups:
-            self.show_message('SMC: box at %s' % tracks[target].name)
+            self._status('SMC: box at %s' % tracks[target].name)
 
     def _step_arrangement_track(self, delta):
         before = self.song().view.selected_track
@@ -305,7 +324,7 @@ class SMCMixerRing(ControlSurface):
         if after == before:
             self._step_selection(delta)   # fallback: select without scrolling
         else:
-            self.show_message('SMC: %s' % after.name)
+            self._status('SMC: %s' % after.name)
 
     def _step_scene(self, delta):
         scenes = list(self.song().scenes)
@@ -320,7 +339,7 @@ class SMCMixerRing(ControlSurface):
         self.song().view.selected_scene = scenes[index]
         self._set_offsets(self._session.track_offset(), index)   # box moves now, not 100 ms later
         name = scenes[index].name or 'Scene %d' % (index + 1)
-        self.show_message('SMC: %s' % name)
+        self._status('SMC: %s' % name)
 
     def _on_selected_scene(self):
         if self._scene_from_smc:          # already handled in _step_scene
@@ -346,7 +365,7 @@ class SMCMixerRing(ControlSurface):
         if tracks[index] != current:
             self._selection_source = 'arrow'
             self.song().view.selected_track = tracks[index]
-        self.show_message('SMC: %s' % tracks[index].name)
+        self._status('SMC: %s' % tracks[index].name)
 
     def _toggle_arm(self, track):
         if not track.can_be_armed:
@@ -425,7 +444,7 @@ class SMCMixerRing(ControlSurface):
             labels = {'Track': 'Track (K1-6 sends, K7 pan, K8 Main)',
                       'Device': 'Device (selected device 1-8)',
                       'Pan': 'Pan (8 tracks in the box)'}
-            self.show_message('SMC knobs: %s' % labels[mode])
+            self._status('SMC knobs: %s' % labels[mode])
 
     # --------------------------------------------------------- navigation
     def _visible_tracks(self):
@@ -473,6 +492,7 @@ class SMCMixerRing(ControlSurface):
         ControlSurface.update_display(self)
         self._safe(self._tick_gestures)
         self._safe(self._tick_repeat)
+        self._safe(self._tick_status)
         self._safe(self._refresh_leds)
 
     def _led(self, note, on):
