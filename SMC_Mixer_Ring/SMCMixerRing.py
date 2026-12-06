@@ -25,10 +25,13 @@
 #   Arrangement view:  Up Down = previous / next track
 #                      Left Right = previous / next locator
 #   [] of the selected (lit) track pressed again = next knob mode
-#   << >>        box to the previous / next group track (or 8 tracks if none)
+#   << >>        box to the previous / next group track (or 8 tracks if none);
+#                selects the track the box lands on
 #   Rew FF       jump 1 bar back / forward
-#   Stop         stop; when already stopped: back to start
-#   Play         play
+#   Session view:      Play = launch the selected clip slot · Play twice = selected scene
+#                      Stop = stop the selected track's clips · Stop twice = all clips
+#                      (the SMC's Shift button sends no MIDI, so it can't be a modifier)
+#   Arrangement view:  Play = play · Stop = stop (when stopped: back to start)
 #   Rec          Session view: record into the selected clip slot (arms the
 #                track; on a recording slot: stop; on a filled slot: Session
 #                Record / overdub) · Arrangement view: Arrangement record
@@ -39,6 +42,8 @@
 # armed yourself with R stay armed. R on the auto-armed track turns it off.
 # AUTO_ARM_AUDIO also auto-arms audio tracks (input monitoring switches on!).
 
+import time
+
 import Live
 from _Framework.ControlSurface import ControlSurface
 from _Framework.InputControlElement import MIDI_CC_TYPE
@@ -47,10 +52,10 @@ from _Framework.SessionComponent import SessionComponent
 from _Framework.MixerComponent import MixerComponent
 from _Framework.DeviceComponent import DeviceComponent
 
-VERSION = 'v16'
+VERSION = 'v19.1'
 
 # ---------------------------------------------------------------- settings
-DEBUG_MIDI = False          # log every incoming button note to Live's Log.txt
+DEBUG_MIDI = False          # log incoming button notes and knob targets to Live's Log.txt
 FOLLOW_SELECTION = True     # the box follows the selected track
 AUTO_ARM = True             # selecting a MIDI track arms it (Push-style)
 AUTO_ARM_AUDIO = True       # ...audio tracks too (careful: input monitoring / feedback)
@@ -61,6 +66,7 @@ REPEAT_DELAY_TICKS = 4      # hold ~400 ms before auto-repeat starts (1 tick = ~
 REPEAT_FAST_TICKS = 15      # after ~1.5 s: 2 steps per tick
 REPEAT_MAX_TICKS = 300      # safety stop after ~30 s if a release message got lost
 STATUS_DELAY_TICKS = 2      # status bar text appears ~200-300 ms after the last step
+DOUBLE_PRESS_SECONDS = 0.4  # Play / Stop pressed twice within this time = scene / all
 
 # ------------------------------------------------------- SMC-Mixer (Mackie)
 NUM_TRACKS = 8
@@ -71,8 +77,11 @@ KNOB_CC = 16
 BANK_LEFT, BANK_RIGHT = 46, 47
 REW, FFWD, STOP, PLAY, RECORD = 91, 92, 93, 94, 95
 UP, DOWN, LEFT, RIGHT = 96, 97, 98, 99
+SHIFT_NOTES = (70,)         # Mackie Shift (the SMC's own Shift sends nothing; kept for other units)
 BUTTON_NOTES = (list(range(STRIP_NOTES_END)) + [BANK_LEFT, BANK_RIGHT]
                 + [REW, FFWD, STOP, PLAY, RECORD, UP, DOWN, LEFT, RIGHT])
+# all notes on the SMC's channel are forwarded so unknown buttons can be logged
+# (the SMC port carries no keyboard, so nothing is taken away from instruments)
 REPEATABLE = (UP, DOWN, LEFT, RIGHT, REW, FFWD)
 NOTE_ON, NOTE_OFF, PITCH_BEND = 0x90, 0x80, 0xE0
 
@@ -104,6 +113,9 @@ class SMCMixerRing(ControlSurface):
         self._fader_hw = [None] * NUM_TRACKS    # last hardware fader position 0..1
         self._gestures = {}                     # strip -> (parameter, idle ticks)
         self._auto_armed = set()                # tracks auto-armed with a normal arm
+        self._shift = False
+        self._unknown_logged = set()
+        self._last_press = {}                   # note -> time of the previous press
         with self.component_guard():
             self._create_controls()
             self._setup_components()
@@ -144,16 +156,25 @@ class SMCMixerRing(ControlSurface):
     def build_midi_map(self, midi_map_handle):
         ControlSurface.build_midi_map(self, midi_map_handle)
         script = self._c_instance.handle()
-        for note in BUTTON_NOTES:
+        for note in range(128):
             Live.MidiMap.forward_midi_note(script, midi_map_handle, CH, note)
         for ch in range(NUM_TRACKS):
             Live.MidiMap.forward_midi_pitchbend(script, midi_map_handle, ch)
+        for cc in range(128):                   # unknown CCs (knob CCs are mapped)
+            if not KNOB_CC <= cc < KNOB_CC + NUM_TRACKS:
+                Live.MidiMap.forward_midi_cc(script, midi_map_handle, CH, cc)
 
     def receive_midi(self, midi_bytes):
         if len(midi_bytes) == 3:
             status, channel = midi_bytes[0] & 0xF0, midi_bytes[0] & 0x0F
             if status in (NOTE_ON, NOTE_OFF):
                 self._on_note(channel, midi_bytes[1], status == NOTE_ON and midi_bytes[2] > 0, midi_bytes)
+                return
+            if status == 0xB0:
+                cc = midi_bytes[1]
+                if ('cc', cc) not in self._unknown_logged:
+                    self._unknown_logged.add(('cc', cc))
+                    self.log_message('SMC-Mixer Ring: unmapped CC %d ch %d' % (cc, channel + 1))
                 return
             if status == PITCH_BEND and channel < NUM_TRACKS:
                 value = (midi_bytes[1] | (midi_bytes[2] << 7)) / 16383.0
@@ -174,6 +195,14 @@ class SMCMixerRing(ControlSurface):
         if DEBUG_MIDI:
             self.log_message('SMC-Mixer Ring: note %s' % ' '.join('%02X' % b for b in midi_bytes))
         if channel != CH:
+            return
+        if note in SHIFT_NOTES:
+            self._shift = pressed
+            return
+        if note not in BUTTON_NOTES:
+            if pressed and note not in self._unknown_logged:
+                self._unknown_logged.add(note)
+                self.log_message('SMC-Mixer Ring: unmapped button note %d' % note)
             return
         if not pressed:
             self._held.pop(note, None)
@@ -264,7 +293,7 @@ class SMCMixerRing(ControlSurface):
             DOWN: lambda: self._vertical(1),
             LEFT: lambda: self._horizontal(-1),
             RIGHT: lambda: self._horizontal(1),
-            PLAY: self.song().start_playing,
+            PLAY: self._play,
             STOP: self._stop,
             RECORD: self._record,
             REW: lambda: self._jump_bar(-1),
@@ -291,9 +320,39 @@ class SMCMixerRing(ControlSurface):
             else:
                 self._select_track(track, SRC_BUTTON)
 
+    def _double_press(self, note):
+        now = time.time()
+        previous = self._last_press.get(note, 0.0)
+        self._last_press[note] = 0.0 if now - previous <= DOUBLE_PRESS_SECONDS else now
+        return now - previous <= DOUBLE_PRESS_SECONDS
+
+    def _play(self):
+        song = self.song()
+        if not self._session_view_visible():
+            song.start_playing()
+        elif self._double_press(PLAY) or self._shift:
+            song.view.selected_scene.fire()
+            self._status('SMC: launch scene %s' % (song.view.selected_scene.name or ''))
+        else:
+            slot = song.view.highlighted_clip_slot
+            if slot is not None and slot.has_clip:
+                slot.fire()
+                self._status('SMC: launch %s' % (slot.clip.name or 'clip'))
+            else:
+                self._status('SMC: empty slot (Rec records into it)')
+
     def _stop(self):
         song = self.song()
-        if song.is_playing:
+        if self._session_view_visible():
+            if self._double_press(STOP) or self._shift:
+                song.stop_all_clips()
+                self._status('SMC: stop all clips')
+            else:
+                track = song.view.selected_track
+                if hasattr(track, 'stop_all_clips'):
+                    track.stop_all_clips()
+                    self._status('SMC: stop %s' % track.name)
+        elif song.is_playing:
             song.stop_playing()
         else:
             song.current_song_time = 0.0
@@ -448,8 +507,12 @@ class SMCMixerRing(ControlSurface):
             behind = [i for i in groups if i < offset]
             target = behind[-1] if behind else offset - NUM_TRACKS
         self._set_track_offset(target)
-        if target in groups:
-            self._status('SMC: box at %s' % tracks[target].name)
+        # select the track the box landed on, so Left/Right continue from here
+        # instead of jumping back to a selection outside the box
+        landed = self._box_tracks(tracks)[0]
+        if landed is not None:
+            self._select_track(landed, SRC_BUTTON)
+            self._status('SMC: %s' % landed.name)
 
     # ---------------------------------------------------------- the box
     def _set_offsets(self, track_offset, scene_offset):
@@ -480,6 +543,7 @@ class SMCMixerRing(ControlSurface):
     def _after_selection(self):
         source, self._selection_source = self._selection_source, SRC_MOUSE
         self._auto_arm()
+        self._log_knobs()
         if not FOLLOW_SELECTION or source == SRC_BUTTON:   # SMC []: box stays put
             return
         tracks = self._visible_tracks()
@@ -554,8 +618,18 @@ class SMCMixerRing(ControlSurface):
                 for strip, knob in zip(strips, self._knobs):
                     strip.set_pan_control(knob)
         self.request_rebuild_midi_map()
+        self._log_knobs()
         if announce:
             self._status('SMC knobs: %s' % MODE_LABELS[mode])
+
+    def _log_knobs(self):
+        # one line per mode change / selection change, for diagnosing knob targets
+        if not DEBUG_MIDI:
+            return
+        track = self.song().view.selected_track
+        self.log_message('SMC-Mixer Ring: knobs=%s selected=%s sends=%d' % (
+            MODES[self._knob_mode], getattr(track, 'name', '?'),
+            len(getattr(track.mixer_device, 'sends', [])) if track else 0))
 
     # --------------------------------------------------- periodic (~100 ms)
     def update_display(self):

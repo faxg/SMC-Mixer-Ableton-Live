@@ -44,6 +44,7 @@ class MixerDevice:
 class Clip:
     def __init__(self, recording=False):
         self.is_recording = recording
+        self.name = 'clip'
 
 
 class ClipSlot:
@@ -90,10 +91,17 @@ class Track:
     def _armed(self):
         return self.arm or self._implicit
 
+    def stop_all_clips(self):
+        self.stopped = getattr(self, 'stopped', 0) + 1
+
 
 class Scene:
     def __init__(self, name):
         self.name = name
+        self.fired = 0
+
+    def fire(self):
+        self.fired += 1
 
 
 class View:
@@ -172,6 +180,9 @@ class Song:
 
     def jump_by(self, beats):
         self.jumps.append(beats)
+
+    def stop_all_clips(self):
+        self.all_stopped = getattr(self, 'all_stopped', 0) + 1
 
     def jump_to_prev_cue(self):
         self.cue_jumps.append(-1)
@@ -388,6 +399,14 @@ class RingTest(unittest.TestCase):
         self.tap(M.BANK_LEFT)
         self.assertEqual(self.offset(), 0)              # no group left: max 8, clamped
 
+    def test_bank_selects_landing_track_so_arrows_continue(self):
+        self.tap(M.BANK_RIGHT)
+        self.tap(M.BANK_RIGHT)                          # box + selection on BASS (4)
+        self.assertEqual(self.song.view.selected_track.name, 'BASS')
+        self.tap(M.RIGHT)                               # continue from BASS
+        self.assertEqual(self.song.view.selected_track.name, 'BASSLINE')
+        self.assertEqual(self.offset(), 4)              # box did not jump
+
     def test_bank_without_groups_moves_eight(self):
         for t in self.song.tracks:
             t.is_foldable = False
@@ -395,14 +414,59 @@ class RingTest(unittest.TestCase):
         self.assertEqual(self.offset(), 8)
 
     # --- transport
+    def test_session_play_stop_selected_slot(self):
+        self.select('CHORDS')
+        slot = self.song.view.highlighted_clip_slot
+        slot.clip = Clip()
+        self.tap(M.PLAY)
+        self.assertEqual(slot.fired, 1)                 # launches the selected clip
+        self.assertEqual(self.song.view.selected_scene.fired, 0)
+        self.ring._last_press.clear()                   # next press is "much later"
+        self.tap(M.STOP)
+        self.assertEqual(self.track('CHORDS').stopped, 1)
+        self.assertFalse(self.song.is_playing)          # no global transport in Session
+
+    def test_double_press_launches_scene_and_stops_all(self):
+        self.select('CHORDS')
+        self.tap(M.PLAY)
+        self.tap(M.PLAY)                                # quick second press
+        self.assertEqual(self.song.view.selected_scene.fired, 1)
+        self.tap(M.PLAY)                                # third press = single again
+        self.assertEqual(self.song.view.selected_scene.fired, 1)
+        self.tap(M.STOP)
+        self.tap(M.STOP)
+        self.assertEqual(self.song.all_stopped, 1)
+
+    def test_slow_presses_are_singles(self):
+        self.select('CHORDS')
+        self.tap(M.PLAY)
+        self.ring._last_press[M.PLAY] -= 1.0            # pretend 1 s passed
+        self.tap(M.PLAY)
+        self.assertEqual(self.song.view.selected_scene.fired, 0)
+
+    def test_unknown_cc_is_logged_once(self):
+        self.ring.receive_midi((0xB0, 70, 127))
+        self.ring.receive_midi((0xB0, 70, 0))
+        self.assertEqual(sum('unmapped CC 70' in l for l in self.ring.logs), 1)
+
+    def test_session_play_on_empty_slot_does_not_record(self):
+        self.select('CHORDS')
+        self.tap(M.PLAY)
+        self.assertFalse(self.song.view.highlighted_clip_slot.has_clip)
+
+    def test_unknown_button_is_logged_once(self):
+        self.tap(80)
+        self.tap(80)
+        self.assertEqual(sum('unmapped button note 80' in l for l in self.ring.logs), 1)
+
     def test_transport(self):
+        self.app_view.visible = 'Arranger'
         self.tap(M.PLAY)
         self.assertTrue(self.song.is_playing)
         self.tap(M.STOP)
         self.assertFalse(self.song.is_playing)
         self.tap(M.STOP)
         self.assertEqual(self.song.current_song_time, 0.0)
-        self.app_view.visible = 'Arranger'
         self.tap(M.RECORD)
         self.assertTrue(self.song.record_mode)
         self.tap(M.REW)
@@ -533,7 +597,9 @@ class RingTest(unittest.TestCase):
         self.ring.build_midi_map('handle')
         self.assertIn(('note', 0, M.DOWN), Live.MidiMap.forwarded)
         self.assertIn(('pb', 7), Live.MidiMap.forwarded)
-        self.assertNotIn(('note', 0, 60), Live.MidiMap.forwarded)   # no keyboard notes
+        notes = [f for f in Live.MidiMap.forwarded if f[0] == 'note']
+        self.assertEqual(len(notes), 128)               # SMC port only, channel 1 only
+        self.assertTrue(all(ch == 0 for _, ch, _ in notes))
 
     def test_disconnect_removes_listeners_and_clears_leds(self):
         self.tick()

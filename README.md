@@ -10,7 +10,7 @@ Live's built-in **MackieControl** script works with the SMC-Mixer, but it was wr
 - **No flashing fader LEDs:** faders catch up smoothly (value scaling) instead of blinking until picked up. Fader moves still write automation.
 - **Auto-arm on select** for MIDI and audio tracks, like Push: the arm moves with the selection. Tracks you armed with R stay armed, and R on the auto-armed track turns it off.
 - **« » jump between group tracks**, which suits templates built from groups.
-- **Record into the selected clip slot** in Session view.
+- **Session view clip control:** Play launches the selected clip (twice = scene), Stop stops the track (twice = all clips), and Rec records into the selected slot.
 - Button LEDs follow Live (mute, solo, arm, select, play, record).
 
 ![SMC-Mixer layout in Live](docs/layout.png)
@@ -29,7 +29,7 @@ Live's built-in **MackieControl** script works with the SMC-Mixer, but it was wr
 4. **Settings → Link, Tempo & MIDI:**
    - Control Surface: **SMC_Mixer_Ring**, Input **SMC-Mixer**, Output **SMC-Mixer**.
    - MIDI Ports → In: SMC-Mixer: **Track off**, **Remote on**. Out: SMC-Mixer: **Remote on** (button LEDs).
-5. Live's status bar shows `SMC-Mixer Ring v16: ready`, and a coloured box appears in Session view.
+5. Live's status bar shows `SMC-Mixer Ring v19.1: ready`, and a coloured box appears in Session view.
 
 ## Layout
 
@@ -44,10 +44,10 @@ Live's built-in **MackieControl** script works with the SMC-Mixer, but it was wr
 | **□** | Select track (box stays put). Press the **lit □ again** = next knob mode (Track → Device → Pan) |
 | **▲ ▼** | Session: previous / next scene · Arrangement: previous / next track (scrolls into view) |
 | **◀ ▶** | Session: previous / next track · Arrangement: previous / next locator |
-| **« »** | Move the box to the previous / next group track; if there is none in that direction, 8 tracks |
+| **« »** | Move the box to the previous / next group track (if there is none in that direction, 8 tracks) and select the track it lands on |
 | **Rew / FF** | Jump 1 bar back / forward |
-| **Stop** | Stop · when already stopped: back to the start |
-| **Play** | Play |
+| **Play** | Session view: launch the selected clip · **twice quickly** = launch the selected scene · Arrangement view: play |
+| **Stop** | Session view: stop the selected track's clips · **twice quickly** = stop all clips · Arrangement view: stop (when stopped: back to the start) |
 | **Rec** | Session view: record into the selected clip slot (arms the track if needed) · on a recording slot: stop recording · on a slot with a clip: Session Record (overdub) on/off · Arrangement view: Arrangement record on/off |
 
 Hold ▲ ▼ ◀ ▶ / Rew / FF to repeat: it starts after ~0.4 s, then gets faster after ~1.5 s.
@@ -70,7 +70,8 @@ At the top of `SMC_Mixer_Ring/SMCMixerRing.py`:
 | `REPEAT_DELAY_TICKS` / `REPEAT_FAST_TICKS` | `4` / `15` | Hold-to-repeat timing (1 tick ≈ 100 ms) |
 | `REPEAT_MAX_TICKS` | `300` | Safety stop for a held button whose release message got lost (~30 s) |
 | `STATUS_DELAY_TICKS` | `2` | Status bar text appears this many ticks (×~100 ms) after the last step |
-| `DEBUG_MIDI` | `False` | Log every incoming button message to Live's `Log.txt` |
+| `DOUBLE_PRESS_SECONDS` | `0.4` | Window for Play / Stop double-press |
+| `DEBUG_MIDI` | `False` | Log incoming button messages and knob targets to Live's `Log.txt` |
 
 Restart Live after editing.
 
@@ -98,6 +99,11 @@ Unit tests run without Live, against small stand-ins for Live's API in `tests/st
 python tests/test_smc_mixer_ring.py
 ```
 They cover buttons, knob modes, box navigation (Session and Arrangement), group banking, fader value scaling and automation gestures, hold-to-repeat, status debouncing, LEDs and teardown. They test the script's logic, not Live itself, so always try changes in Live too.
+
+## Good to know
+- The SMC-Mixer's **Shift button sends no MIDI** in DAW mode (it only works inside the device), so the script can't use it as a modifier. That's why Play and Stop use a double-press instead.
+- Unknown buttons and CCs are written to Live's `Log.txt` once each, which helps with other firmware versions.
+- Each Live version (including betas) has its own Preferences folder, and with it its own `Log.txt`.
 
 ## Notes
 - This is an unofficial script, not affiliated with M-VAVE or Ableton. It uses Live's undocumented Python remote-script API, which can change between Live versions.

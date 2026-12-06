@@ -14,6 +14,10 @@ class MidiMap:
         MidiMap.forwarded.append(('note', channel, note))
 
     @staticmethod
+    def forward_midi_cc(script, handle, channel, cc):
+        MidiMap.forwarded.append(('cc', channel, cc))
+
+    @staticmethod
     def forward_midi_pitchbend(script, handle, channel):
         MidiMap.forwarded.append(('pb', channel))
 

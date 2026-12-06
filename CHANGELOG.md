@@ -1,5 +1,13 @@
 # Changelog
 
+## v19.1 (2026-12-06)
+- Session view: Play launches the selected clip and **Play twice** launches the selected scene. Stop stops the selected track's clips and **Stop twice** stops all clips (`DOUBLE_PRESS_SECONDS`). Arrangement view keeps the global transport.
+- The SMC's Shift button turned out to send no MIDI. Note 70 (Mackie Shift) is still honoured for other units.
+- Unknown button notes and CCs on the SMC port are logged once each.
+- « » now also select the track the box lands on, so ◀ ▶ continue from there instead of jumping back to a selection outside the box.
+- The knob diagnostic log is only written when `DEBUG_MIDI` is on.
+- Tests: 45.
+
 ## v16 (2026-12-06)
 - Session view: Rec records into the selected clip slot (selected track × selected scene). It arms the track if needed; on a recording slot it stops; on a slot with a clip it toggles Session Record (overdub). Arrangement view keeps Arrangement record. The Rec LED shows the slot / Session Record state.
 - Auto-arm includes audio tracks (`AUTO_ARM_AUDIO`). If Live refuses the Push-style arm, the script uses a normal arm and removes it again when the selection moves on. Pressing R makes an arm the user's own.
