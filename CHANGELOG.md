@@ -1,5 +1,8 @@
 # Changelog
 
+## Docs (2026-12-06): design decisions
+- New `docs/DESIGN-DECISIONS.md`: why the script is built on `_Framework` (options compared, what it enabled, risks and fallback), and a possible future direction: `ableton.v3` with Move-like behaviour. Linked from the README.
+
 ## v21 (2026-12-06): review, comments, robustness
 Fixes:
 - The box always covers 8 tracks: « » near the end of the set no longer leaves empty strips (all box moves are clamped to "8 tracks before the end").

@@ -100,6 +100,9 @@ These are standard Mackie Control messages on MIDI channel 1, cross-checked with
 
 ## Development
 
+### Why `_Framework`?
+The script uses Ableton's older, undocumented `_Framework` Python API on purpose. It is frozen, so it changes little between Live versions, and the built-in MackieControl still depends on it. It also gives the script direct control over MIDI and timing, which most of the custom behaviour needs. The options considered (MIDI Map, `UserConfiguration.txt`, Max for Live, the Extensions SDK, `ableton.v3`), the full list of behaviours this enabled, and the possible future move to `ableton.v3` with Move-like behaviour are in [docs/DESIGN-DECISIONS.md](docs/DESIGN-DECISIONS.md).
+
 ### How the code is organised
 Everything is in `SMC_Mixer_Ring/SMCMixerRing.py`. The module docstring at the top explains the design; in short:
 
@@ -132,7 +135,7 @@ Edit → run the tests → copy `SMC_Mixer_Ring` into the `Remote Scripts` folde
 - Each Live version (including betas) has its own Preferences folder, and with it its own `Log.txt`.
 
 ## Notes
-- This is an unofficial script, not affiliated with M-VAVE or Ableton. It uses Live's undocumented Python remote-script API, which can change between Live versions.
+- This is an unofficial script, not affiliated with M-VAVE or Ableton. It uses Live's undocumented Python remote-script API (`_Framework`), which can change between Live versions. If it ever stops loading, select the built-in **MackieControl** instead (see [design decisions](docs/DESIGN-DECISIONS.md)).
 - Developed with Claude (Anthropic) for a home-studio setup.
 
 ## License
