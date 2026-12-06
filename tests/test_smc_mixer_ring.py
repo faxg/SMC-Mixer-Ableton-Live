@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 
 import Live                                                   # noqa: E402
 from _Framework.ControlSurface import ControlSurface          # noqa: E402
-import SMC_Mixer_Ring.SMCMixerRing                              # noqa: E402
+import SMC_Mixer_Ring.SMCMixerRing  # noqa: E402,F401 (loaded for sys.modules below)
 
 M = sys.modules['SMC_Mixer_Ring.SMCMixerRing']                 # the module (constants)
 SMCMixerRing = M.SMCMixerRing
@@ -171,6 +171,18 @@ class Song:
         self.cue_jumps = []
         self.exclusive_solo = False
         self.session_record = False
+        self.visible_tracks_listeners = []
+
+    def add_visible_tracks_listener(self, f):
+        self.visible_tracks_listeners.append(f)
+
+    def remove_visible_tracks_listener(self, f):
+        self.visible_tracks_listeners.remove(f)
+
+    def set_visible(self, tracks):
+        self.visible_tracks = tracks
+        for listener in list(self.visible_tracks_listeners):
+            listener()
 
     def start_playing(self):
         self.is_playing = True
@@ -415,7 +427,7 @@ class RingTest(unittest.TestCase):
         for t in self.song.tracks:
             t.is_foldable = False
         self.tap(M.BANK_RIGHT)
-        self.assertEqual(self.offset(), 8)
+        self.assertEqual(self.offset(), 7)              # 8 tracks on, kept full (15 tracks)
 
     # --- transport
     def test_session_play_stop_selected_slot(self):
@@ -550,8 +562,9 @@ class RingTest(unittest.TestCase):
         self.assertEqual(vol.gestures, ['begin', 'end'])
 
     def test_fader_past_end_of_set_is_ignored(self):
-        self.ring._set_track_offset(14)                 # strips 2-8 are empty
-        self.fader(5, 0.5)                              # must not raise
+        self.song.set_visible(self.song.tracks[:3])     # set shrinks under a stale box
+        self.ring._session.set_offsets(2, 0)            # (before the deferred clamp runs)
+        self.fader(5, 0.5)                              # strip 6 has no track: ignored
         self.assertFalse(any('error' in line for line in self.ring.logs))
 
     # --- hold to repeat + status debounce
@@ -604,6 +617,35 @@ class RingTest(unittest.TestCase):
         notes = [f for f in Live.MidiMap.forwarded if f[0] == 'note']
         self.assertEqual(len(notes), 128)               # SMC port only, channel 1 only
         self.assertTrue(all(ch == 0 for _, ch, _ in notes))
+
+    def test_box_reclamps_when_tracks_are_removed(self):
+        self.ring._set_track_offset(7)
+        self.song.set_visible(self.song.tracks[:10])    # e.g. a group was folded
+        self.flush()
+        self.assertEqual(self.offset(), 2)              # 10 tracks: box = 2..9, still full
+
+    def test_track_cache_refreshes_on_change(self):
+        self.ring._visible_tracks()
+        self.song.set_visible(self.song.tracks[:5])
+        self.assertEqual(len(self.ring._visible_tracks()), 5)
+
+    def test_box_never_runs_past_the_end(self):
+        self.ring._set_track_offset(100)
+        self.assertEqual(self.offset(), 7)
+
+    def test_deferred_errors_are_logged_not_raised(self):
+        def boom():
+            raise RuntimeError('boom')
+        self.ring._defer(boom)
+        self.flush()                                    # must not raise
+        self.assertTrue(any('error in boom' in l for l in self.ring.logs))
+
+    def test_disconnect_releases_fallback_arms(self):
+        self.select('VOICE')                            # fallback normal arm
+        self.assertTrue(self.track('VOICE').arm)
+        self.ring.disconnect()
+        self.assertFalse(self.track('VOICE').arm)
+        self.assertEqual(self.song.visible_tracks_listeners, [])
 
     def test_disconnect_removes_listeners_and_clears_leds(self):
         self.tick()

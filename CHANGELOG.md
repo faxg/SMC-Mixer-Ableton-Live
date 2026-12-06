@@ -1,5 +1,20 @@
 # Changelog
 
+## v21 (2026-12-06): review, comments, robustness
+Fixes:
+- The box always covers 8 tracks: « » near the end of the set no longer leaves empty strips (all box moves are clamped to "8 tracks before the end").
+- The box corrects itself when tracks are deleted or groups are folded (listener on the visible tracks).
+- Deferred callbacks (after selection / scene changes) are error-guarded like everything else.
+- Fallback arms (auto-arm on tracks where Live refuses the Push-style arm) are removed when the script unloads.
+- Double-press timing uses a monotonic clock (immune to system clock changes).
+
+Simplicity / performance:
+- Removed the unused Shift support (the SMC's Shift sends no MIDI).
+- The visible track list is cached and refreshed only when it changes, instead of being rebuilt on every fader message.
+- Strip buttons use named rows (`ROW_REC` …) instead of arithmetic; named `CONTROL_CHANGE` status; small helpers `_defer` and `_log_unknown`.
+- Developer documentation: a module docstring explaining the design, plus comments on the non-obvious parts (value scaling, automation gestures, deferral, unlinked mixer, Exclusive Solo).
+- Tests: 52.
+
 ## v20 (2026-12-06)
 - One box-follow rule for every selection (mouse, arrows, SMC buttons). Inside the box, nothing moves (no more screen jumps when clicking Solo/Mute in Live). Left of the box, the track becomes first; right of it, last. This replaces the v9 rule "a mouse click makes the track first".
 - Removed the selection-source tracking entirely (and with it the class of stale-marker bugs fixed in v15).
