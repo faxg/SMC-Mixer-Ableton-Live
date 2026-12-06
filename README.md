@@ -120,6 +120,9 @@ python tests/test_smc_mixer_ring.py
 ```
 There are 52 tests. They cover buttons, knob modes, box navigation and its edge cases (Session and Arrangement), group banking, fader value scaling and automation gestures, hold-to-repeat, double-press, clip-slot recording, auto-arm (including the audio fallback), status debouncing, LEDs, track-list changes and teardown. Regression tests were checked to fail on the version that had the bug. They test the script's logic, not Live itself, so always try changes in Live too.
 
+### Layout card
+`docs/layout.png` is drawn by `docs/make_layout.py` (then `rsvg-convert -w 1600 docs/layout.svg -o docs/layout.png`).
+
 ### Workflow
 Edit → run the tests → copy `SMC_Mixer_Ring` into the `Remote Scripts` folder → restart Live → check the version in the status bar → update `CHANGELOG.md`.
 
