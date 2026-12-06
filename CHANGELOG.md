@@ -14,6 +14,7 @@ Simplicity / performance:
 - Strip buttons use named rows (`ROW_REC` …) instead of arithmetic; named `CONTROL_CHANGE` status; small helpers `_defer` and `_log_unknown`.
 - Developer documentation: a module docstring explaining the design, plus comments on the non-obvious parts (value scaling, automation gestures, deferral, unlinked mixer, Exclusive Solo).
 - Tests: 52.
+- Housekeeping: lint-clean code and tests, the layout generator reads the version from the script, the package entry point is documented.
 
 ## v20 (2026-12-06)
 - One box-follow rule for every selection (mouse, arrows, SMC buttons). Inside the box, nothing moves (no more screen jumps when clicking Solo/Mute in Live). Left of the box, the track becomes first; right of it, last. This replaces the v9 rule "a mouse click makes the track first".

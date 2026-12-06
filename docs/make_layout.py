@@ -8,8 +8,11 @@ in the top right corner next to knob 8; one horizontal row of transport and
 navigation buttons along the bottom.
 """
 import os
+import re
 
-VERSION = 'v21'
+HERE = os.path.dirname(os.path.abspath(__file__))
+with open(os.path.join(HERE, '..', 'SMC_Mixer_Ring', 'SMCMixerRing.py'), encoding='utf-8') as f:
+    VERSION = re.search(r"^VERSION = '([^']+)'", f.read(), re.M).group(1)   # single source of truth
 W, H = 1340, 860
 FONT = 'DejaVu Sans, Arial, sans-serif'
 out = []
@@ -104,5 +107,5 @@ text(40, H - 40, 'Box: stays put while the selected track is inside it; otherwis
      '(track becomes first or last). Always covers 8 tracks.', 12, '#495057')
 add('</svg>')
 
-with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'layout.svg'), 'w', encoding='utf-8') as f:
+with open(os.path.join(HERE, 'layout.svg'), 'w', encoding='utf-8') as f:
     f.write('\n'.join(out))

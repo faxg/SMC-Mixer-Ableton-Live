@@ -5,6 +5,7 @@
 They check the script's own logic (buttons, box, faders, repeat, LEDs); they
 cannot prove behaviour inside Live itself.
 """
+import importlib
 import os
 import sys
 import unittest
@@ -15,9 +16,9 @@ sys.path.insert(0, os.path.dirname(HERE))
 
 import Live                                                   # noqa: E402
 from _Framework.ControlSurface import ControlSurface          # noqa: E402
-import SMC_Mixer_Ring.SMCMixerRing  # noqa: E402,F401 (loaded for sys.modules below)
-
-M = sys.modules['SMC_Mixer_Ring.SMCMixerRing']                 # the module (constants)
+# The package's __init__ re-exports the class under the module's name, so load
+# the module explicitly to reach its constants (M.UP, M.VERSION, ...).
+M = importlib.import_module('SMC_Mixer_Ring.SMCMixerRing')    # noqa: E402
 SMCMixerRing = M.SMCMixerRing
 
 
