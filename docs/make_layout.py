@@ -2,14 +2,15 @@
 
     python docs/make_layout.py && rsvg-convert -w 1600 docs/layout.svg -o docs/layout.png
 
-Physical layout of the SMC-Mixer: per strip a knob on top, then the four
-buttons M / S / R / [] stacked vertically to the left of the fader; one
-horizontal row of transport and navigation buttons along the bottom.
+Physical layout of the SMC-Mixer: per strip a knob on top, then the fader with
+the four buttons M / S / R / [] stacked vertically to its right; BT and Shift
+in the top right corner next to knob 8; one horizontal row of transport and
+navigation buttons along the bottom.
 """
 import os
 
 VERSION = 'v21'
-W, H = 1240, 830
+W, H = 1340, 860
 FONT = 'DejaVu Sans, Arial, sans-serif'
 out = []
 
@@ -49,13 +50,19 @@ for i in range(8):
     add('<circle cx="%d" cy="148" r="24" fill="#dee2e6" stroke="#495057" stroke-width="2"/>' % knob_x)
     add('<line x1="%d" y1="148" x2="%d" y2="128" stroke="#212529" stroke-width="3"/>' % (knob_x, knob_x))
     add('<circle cx="%d" cy="184" r="4" fill="#fa5252" stroke="#c92a2a"/>' % knob_x)   # fader LED
-    # buttons stacked vertically, left of the fader
+    # fader, with the buttons stacked vertically to its right
+    fx = x + 40
     for j, (label, color) in enumerate(ROWS):
-        button(x + 4, 214 + j * 44, 46, 32, label, color)
-    # fader to the right of the buttons
-    fx = x + 92
+        button(x + 72, 214 + j * 44, 46, 32, label, color)
     add('<rect x="%d" y="208" width="8" height="190" rx="4" fill="#adb5bd"/>' % (fx - 4))
     add('<rect x="%d" y="292" width="34" height="22" rx="4" fill="#495057"/>' % (fx - 17))
+
+# ------------------------------------- top right corner: BT and Shift (device only)
+cx = STRIP_X0 + 8 * STRIP_W + 20
+button(cx, 126, 62, 30, 'BT', '#868e96', 12)
+button(cx, 166, 62, 30, 'Shift', '#868e96', 12)
+text(cx + 31, 214, 'device only,', 10, '#868e96', 'normal', 'middle')
+text(cx + 31, 227, 'no MIDI to Live', 10, '#868e96', 'normal', 'middle')
 
 # ---------------------------------------------- bottom row: transport + navigation
 BOTTOM = [('▶', 'Play', '#212529'), ('❚❚', 'Pause/Stop', '#212529'), ('●', 'Rec', '#e03131'),

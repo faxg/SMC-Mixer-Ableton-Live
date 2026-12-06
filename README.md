@@ -89,7 +89,7 @@ These are standard Mackie Control messages on MIDI channel 1, cross-checked with
 | « » | Notes 46 / 47 |
 | Rew FF Stop Play Rec | Notes 91 92 93 94 95 |
 | ▲ ▼ ◀ ▶ | Notes 96 97 98 99 |
-| Shift | Nothing: it only works inside the device |
+| Shift, BT | Nothing: they only work inside the device (Shift for device functions, BT switches Bluetooth) |
 
 ## Troubleshooting
 - **Script not in the Control Surface list:** it's in the wrong `Remote Scripts` folder. Check *Location of User Library* (OneDrive!), then restart Live.
