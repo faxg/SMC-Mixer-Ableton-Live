@@ -29,7 +29,7 @@ Live's built-in **MackieControl** script works with the SMC-Mixer, but it was wr
 4. **Settings → Link, Tempo & MIDI:**
    - Control Surface: **SMC_Mixer_Ring**, Input **SMC-Mixer**, Output **SMC-Mixer**.
    - MIDI Ports → In: SMC-Mixer: **Track off**, **Remote on**. Out: SMC-Mixer: **Remote on** (button LEDs).
-5. Live's status bar shows `SMC-Mixer Ring v19.1: ready`, and a coloured box appears in Session view.
+5. Live's status bar shows `SMC-Mixer Ring v20: ready`, and a coloured box appears in Session view.
 
 ## Layout
 
@@ -52,9 +52,10 @@ Live's built-in **MackieControl** script works with the SMC-Mixer, but it was wr
 
 Hold ▲ ▼ ◀ ▶ / Rew / FF to repeat: it starts after ~0.4 s, then gets faster after ~1.5 s.
 
-**Box behaviour:**
-- ◀ ▶ and ▲ ▼ move the box only when the selection leaves it, by one track.
-- Clicking a track with the mouse makes that track the first in the box.
+**Box behaviour** (one rule for mouse clicks, arrows and SMC buttons):
+- If the selected track is already inside the box, the box stays where it is, for example when you click a Solo button in Live.
+- If it is left of the box, it becomes the first track in the box. If it is right of the box, it becomes the last.
+- « » jump to the next group and select it.
 - In Session view the box row follows the selected scene.
 
 ## Settings

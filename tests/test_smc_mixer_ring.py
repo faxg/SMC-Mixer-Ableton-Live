@@ -337,8 +337,9 @@ class RingTest(unittest.TestCase):
         self.assertIs(self.song.view.selected_scene, self.song.scenes[0])
 
     def test_left_right_scroll_box_by_one(self):
+        self.ring._set_track_offset(7)
         self.song.view.selected_track = self.song.tracks[7]
-        self.flush()                                    # mouse: track 8 becomes first
+        self.flush()                                    # inside the box: no move
         self.assertEqual(self.offset(), 7)
         self.tap(M.LEFT)                                # to track 7 -> box scrolls by one
         self.assertEqual(self.offset(), 6)
@@ -347,21 +348,25 @@ class RingTest(unittest.TestCase):
         self.assertEqual(self.song.view.selected_track, self.song.tracks[14])
         self.assertEqual(self.offset(), 7)              # selection at the box's right edge
 
-    def test_no_stale_arrow_source_at_list_end(self):
-        # regression (v14): in Arrangement view, an arrow press at the end of the
-        # list left SRC_ARROW behind, so the next mouse click scrolled "just
-        # enough" instead of making the clicked track the first in the box
-        self.app_view.visible = 'Arranger'
-        self.song.view.selected_track = self.song.tracks[14]
-        self.flush()
-        self.ring._set_track_offset(8)                  # last track inside the box
-        self.tap(M.DOWN)                                # nothing below: no change
-        self.select('PAD')                              # mouse click inside the box
-        self.assertEqual(self.offset(), 9)              # PAD (index 9) becomes first
+    def test_click_inside_box_keeps_box(self):
+        self.ring._set_track_offset(4)                  # box = tracks 4..11
+        self.select('MELODY')                           # index 8, inside
+        self.assertEqual(self.offset(), 4)
+        self.assertEqual(self.song.view.selected_track.name, 'MELODY')
 
-    def test_mouse_click_makes_track_first(self):
-        self.select('MELODY')
-        self.assertEqual(self.offset(), 8)
+    def test_click_left_of_box_makes_track_first(self):
+        self.ring._set_track_offset(6)                  # box = 6..13
+        self.select('KICK')                             # index 2, left of the box
+        self.assertEqual(self.offset(), 2)
+
+    def test_click_right_of_box_makes_track_last(self):
+        self.ring._set_track_offset(0)                  # box = 0..7
+        self.select('VOICE')                            # index 11, right of the box
+        self.assertEqual(self.offset(), 4)              # 11 is now the 8th track
+
+    def test_click_far_right_near_end_keeps_box_full(self):
+        self.select('RESAMPLE')                         # index 14 (last track)
+        self.assertEqual(self.offset(), 7)              # box = 7..14, no empty strips
 
     # --- arrangement view navigation
     def test_arrangement_up_down_use_scroll_view(self):
@@ -380,7 +385,6 @@ class RingTest(unittest.TestCase):
         self.app_view.visible = 'Arranger'
         self.tap(M.DOWN)
         self.assertEqual(self.song.view.selected_track.name, 'DRUMS')
-        self.assertEqual(self.ring._selection_source, M.SRC_MOUSE)
 
     def test_arrangement_left_right_jump_locators(self):
         self.app_view.visible = 'Arranger'

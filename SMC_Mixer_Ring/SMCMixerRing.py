@@ -20,6 +20,8 @@
 #                  PAN    pan of the 8 tracks in the box
 #   Knob push    TRACK: K1-6 send off, K7 pan centre · PAN: pan centre
 #   R S M []     arm toggle / solo / mute (lit = muted) / select (+ exclusive auto-arm)
+#   Box: a selected track inside the box keeps the box where it is; outside it,
+#   the box scrolls just enough (track becomes the first or last in the box).
 #   Session view:      Up Down = previous / next scene (box follows the row)
 #                      Left Right = previous / next track
 #   Arrangement view:  Up Down = previous / next track
@@ -52,7 +54,7 @@ from _Framework.SessionComponent import SessionComponent
 from _Framework.MixerComponent import MixerComponent
 from _Framework.DeviceComponent import DeviceComponent
 
-VERSION = 'v19.1'
+VERSION = 'v20'
 
 # ---------------------------------------------------------------- settings
 DEBUG_MIDI = False          # log incoming button notes and knob targets to Live's Log.txt
@@ -96,8 +98,6 @@ MODE_LABELS = {
     'Pan': 'Pan (8 tracks in the box)',
 }
 
-# where a track selection came from (decides how the box follows)
-SRC_MOUSE, SRC_ARROW, SRC_BUTTON = None, 'arrow', 'button'
 
 
 class SMCMixerRing(ControlSurface):
@@ -106,7 +106,6 @@ class SMCMixerRing(ControlSurface):
         ControlSurface.__init__(self, c_instance)
         self._knob_mode = 0
         self._led_cache = {}
-        self._selection_source = SRC_MOUSE
         self._held = {}                         # repeatable note -> ticks held
         self._status_text = None                # pending (debounced) status message
         self._status_wait = 0
@@ -318,7 +317,7 @@ class SMCMixerRing(ControlSurface):
             if track == self.song().view.selected_track:
                 self._step_knob_mode(1)
             else:
-                self._select_track(track, SRC_BUTTON)
+                self._select_track(track)
 
     def _double_press(self, note):
         now = time.time()
@@ -441,10 +440,8 @@ class SMCMixerRing(ControlSurface):
         else:
             self._jump_locator(delta)
 
-    def _select_track(self, track, source):
-        """Select a track, remembering who asked (only if it really changes)."""
+    def _select_track(self, track):
         if track != self.song().view.selected_track:
-            self._selection_source = source
             self.song().view.selected_track = track
 
     def _step_track(self, delta):
@@ -454,14 +451,13 @@ class SMCMixerRing(ControlSurface):
         current = self.song().view.selected_track
         index = tracks.index(current) + delta if current in tracks else 0
         target = tracks[max(0, min(index, len(tracks) - 1))]
-        self._select_track(target, SRC_ARROW)
+        self._select_track(target)
         self._status('SMC: %s' % target.name)
 
     def _step_arrangement_track(self, delta):
         before = self.song().view.selected_track
         try:
             nav = Live.Application.Application.View.NavDirection
-            self._selection_source = SRC_ARROW
             self._app_view().scroll_view(nav.up if delta < 0 else nav.down, 'Arranger', False)
         except Exception as e:
             self.log_message('SMC-Mixer Ring: scroll_view failed: %s' % e)
@@ -469,7 +465,6 @@ class SMCMixerRing(ControlSurface):
         if after != before:
             self._status('SMC: %s' % after.name)
         else:
-            self._selection_source = SRC_MOUSE     # nothing changed: don't leave it set
             self._step_track(delta)                # fallback: select without scrolling
 
     def _jump_locator(self, delta):
@@ -511,7 +506,7 @@ class SMCMixerRing(ControlSurface):
         # instead of jumping back to a selection outside the box
         landed = self._box_tracks(tracks)[0]
         if landed is not None:
-            self._select_track(landed, SRC_BUTTON)
+            self._select_track(landed)
             self._status('SMC: %s' % landed.name)
 
     # ---------------------------------------------------------- the box
@@ -541,24 +536,25 @@ class SMCMixerRing(ControlSurface):
         self.schedule_message(1, self._after_selection)
 
     def _after_selection(self):
-        source, self._selection_source = self._selection_source, SRC_MOUSE
         self._auto_arm()
         self._log_knobs()
-        if not FOLLOW_SELECTION or source == SRC_BUTTON:   # SMC []: box stays put
-            return
+        if FOLLOW_SELECTION:
+            self._keep_selection_in_box()
+
+    def _keep_selection_in_box(self):
+        """One rule for every selection (mouse, arrows, SMC buttons):
+        inside the box -> the box stays put; left of it -> the track becomes the
+        first in the box; right of it -> the track becomes the last in the box."""
         tracks = self._visible_tracks()
         current = self.song().view.selected_track
         if current not in tracks:
             return                                  # e.g. a return or the Main track
         index = tracks.index(current)
         offset = self._session.track_offset()
-        if source == SRC_ARROW:                     # scroll just enough
-            if index < offset:
-                self._set_track_offset(index)
-            elif index >= offset + NUM_TRACKS:
-                self._set_track_offset(index - NUM_TRACKS + 1)
-        else:                                       # mouse: clicked track becomes first
+        if index < offset:
             self._set_track_offset(index)
+        elif index >= offset + NUM_TRACKS:
+            self._set_track_offset(index - NUM_TRACKS + 1)
 
     def _wants_auto_arm(self, track):
         return track.can_be_armed and (track.has_midi_input or AUTO_ARM_AUDIO)

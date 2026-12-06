@@ -1,5 +1,10 @@
 # Changelog
 
+## v20 (2026-12-06)
+- One box-follow rule for every selection (mouse, arrows, SMC buttons). Inside the box, nothing moves (no more screen jumps when clicking Solo/Mute in Live). Left of the box, the track becomes first; right of it, last. This replaces the v9 rule "a mouse click makes the track first".
+- Removed the selection-source tracking entirely (and with it the class of stale-marker bugs fixed in v15).
+- Tests: 47.
+
 ## v19.1 (2026-12-06)
 - Session view: Play launches the selected clip and **Play twice** launches the selected scene. Stop stops the selected track's clips and **Stop twice** stops all clips (`DOUBLE_PRESS_SECONDS`). Arrangement view keeps the global transport.
 - The SMC's Shift button turned out to send no MIDI. Note 70 (Mackie Shift) is still honoured for other units.
